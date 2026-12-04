@@ -32,12 +32,18 @@
               <input id="id_number" type="text" name="id_number" maxlength="30" value="<%= formData.id_number || '' %>" autocomplete="username" required>
             </div>
             <div class="form-group">
-              <label for="email">Email Address</label>
-              <input id="email" type="email" name="email" maxlength="150" value="<%= formData.email || '' %>" autocomplete="email" required>
+              <label for="email">CSPC Email Address</label>
+              <input id="email" type="email" name="email" maxlength="150" value="<%= formData.email || '' %>" autocomplete="email" pattern="[^@\s]+@([a-z0-9-]+\.)*cspc\.edu\.ph" title="Use your official CSPC email, such as name@my.cspc.edu.ph" placeholder="name@my.cspc.edu.ph" required>
+              <div class="form-hint">Only official CSPC email addresses are accepted.</div>
             </div>
             <div class="form-group">
               <label for="department">Department</label>
-              <input id="department" type="text" name="department" maxlength="150" value="<%= formData.department || '' %>" required>
+              <select id="department" name="department" required>
+                <option value="" disabled <%= departments.includes(formData.department) ? '' : 'selected' %>>Select your department</option>
+                <% departments.forEach(function (department) { %>
+                  <option value="<%= department %>" <%= formData.department === department ? 'selected' : '' %>><%= department %></option>
+                <% }); %>
+              </select>
             </div>
             <div class="form-group">
               <label for="program">Program <span class="text-muted text-xs">(optional)</span></label>

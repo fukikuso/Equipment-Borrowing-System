@@ -3,6 +3,18 @@ const crypto = require('crypto');
 const db = require('../config/db');
 const mailer = require('../utils/mailer');
 const { logAudit } = require('../utils/audit');
+const isCspcEmail = require('../utils/emailPolicy');
+
+const CSPC_DEPARTMENTS = ['CCS', 'CTHBM', 'CEA', 'CAS', 'CTDE', 'CHS'];
+const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
+const GOOGLE_CALLBACK_URL = process.env.GOOGLE_CALLBACK_URL ||
+  `${(process.env.APP_BASE_URL || 'http://localhost:3000').replace(/\/+$/, '')}/auth/google/callback`;
+
+const isGoogleLoginConfigured = () => Boolean(
+  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+);
 
 const normalizeRole = (role) => {
   const normalizedRole = String(role || '').trim().toLowerCase();
@@ -13,14 +25,171 @@ exports.showLogin = (req, res) => {
   res.locals.errorMsg = (res.locals.errorMsg || []).filter(
     (message) => !message.includes('Your account is pending activation')
   );
-  res.render('auth/login', { title: 'Login', hideChrome: true });
+  res.render('auth/login', {
+    title: 'Login',
+    hideChrome: true,
+    googleLoginEnabled: isGoogleLoginConfigured()
+  });
+};
+
+exports.startGoogleLogin = async (req, res) => {
+  if (!isGoogleLoginConfigured()) {
+    req.flash('error', 'Google sign-in is not configured yet. Please use your School ID or email and password.');
+    return res.redirect('/login');
+  }
+
+  const state = crypto.randomBytes(32).toString('hex');
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  req.session.googleOAuth = { state, codeVerifier };
+
+  await new Promise((resolve, reject) => {
+    req.session.save((err) => err ? reject(err) : resolve());
+  });
+
+  const authorizationUrl = new URL(GOOGLE_AUTH_URL);
+  authorizationUrl.search = new URLSearchParams({
+    client_id: process.env.GOOGLE_CLIENT_ID,
+    redirect_uri: GOOGLE_CALLBACK_URL,
+    response_type: 'code',
+    scope: 'openid email profile',
+    state,
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+    prompt: 'select_account'
+  }).toString();
+
+  return res.redirect(authorizationUrl.toString());
+};
+
+exports.completeGoogleLogin = async (req, res) => {
+  const oauthSession = req.session.googleOAuth;
+  delete req.session.googleOAuth;
+
+  const receivedState = typeof req.query.state === 'string' ? req.query.state : '';
+  const expectedState = oauthSession && oauthSession.state;
+  const stateMatches = expectedState && receivedState &&
+    Buffer.byteLength(expectedState) === Buffer.byteLength(receivedState) &&
+    crypto.timingSafeEqual(Buffer.from(expectedState), Buffer.from(receivedState));
+
+  if (!stateMatches) {
+    req.flash('error', 'Google sign-in could not be verified. Please try again.');
+    return res.redirect('/login');
+  }
+
+  if (req.query.error) {
+    req.flash('error', 'Google sign-in was cancelled. You can try again or use your School ID and password.');
+    return res.redirect('/login');
+  }
+
+  if (typeof req.query.code !== 'string' || !oauthSession.codeVerifier) {
+    req.flash('error', 'Google sign-in did not complete. Please try again.');
+    return res.redirect('/login');
+  }
+
+  if (!isGoogleLoginConfigured()) {
+    req.flash('error', 'Google sign-in is not configured yet. Please use your School ID or email and password.');
+    return res.redirect('/login');
+  }
+
+  try {
+    const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code: req.query.code,
+        client_id: process.env.GOOGLE_CLIENT_ID,
+        client_secret: process.env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: GOOGLE_CALLBACK_URL,
+        grant_type: 'authorization_code',
+        code_verifier: oauthSession.codeVerifier
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!tokenResponse.ok) {
+      throw new Error(`Google token exchange returned HTTP ${tokenResponse.status}`);
+    }
+
+    const tokenData = await tokenResponse.json();
+    if (typeof tokenData.access_token !== 'string' || !tokenData.access_token) {
+      throw new Error('Google token exchange did not return an access token');
+    }
+
+    const profileResponse = await fetch(GOOGLE_USERINFO_URL, {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!profileResponse.ok) {
+      throw new Error(`Google user profile lookup returned HTTP ${profileResponse.status}`);
+    }
+
+    const profile = await profileResponse.json();
+    if (profile.email_verified !== true || typeof profile.email !== 'string') {
+      req.flash('error', 'Google did not confirm this email address. Please use a verified account.');
+      return res.redirect('/login');
+    }
+
+    const email = profile.email.trim().toLowerCase();
+    if (!isCspcEmail(email)) {
+      req.flash('error', 'Please sign in with your official CSPC Google account.');
+      return res.redirect('/login');
+    }
+
+    const [users] = await db.query(
+      `SELECT id, id_number, full_name, email, role, department, program, photo, account_status
+       FROM users WHERE LOWER(email) = ? LIMIT 2`,
+      [email]
+    );
+
+    if (users.length > 1) {
+      req.flash('error', 'This email matches multiple accounts. Please contact the administrator.');
+      return res.redirect('/login');
+    }
+
+    const user = users[0];
+    if (!user) {
+      req.flash('error', 'No account is registered with this Google email. Create an account first or contact the IT Office.');
+      return res.redirect('/login');
+    }
+    if (user.account_status !== 'active') {
+      req.flash('error', 'Your account has been deactivated. Please contact the IT Office.');
+      return res.redirect('/login');
+    }
+
+    await new Promise((resolve, reject) => {
+      req.session.regenerate((err) => err ? reject(err) : resolve());
+    });
+    req.session.user = {
+      id: user.id,
+      id_number: user.id_number,
+      full_name: user.full_name,
+      role: normalizeRole(user.role),
+      department: user.department,
+      program: user.program,
+      photo: user.photo,
+      email: user.email
+    };
+    await new Promise((resolve, reject) => {
+      req.session.save((err) => err ? reject(err) : resolve());
+    });
+
+    await logAudit(user.id, `${user.full_name} signed in with Google`, 'Authentication', `ID ${user.id_number}`, req);
+    return res.redirect(req.session.user.role === 'admin' || req.session.user.role === 'staff'
+      ? '/admin/dashboard'
+      : '/dashboard');
+  } catch (err) {
+    console.error('[Google OAuth] Sign-in failed:', err.message);
+    req.flash('error', 'Could not complete Google sign-in right now. Please try again.');
+    return res.redirect('/login');
+  }
 };
 
 exports.showRegister = (req, res) => {
   res.render('auth/register', {
     title: 'Create Account',
     hideChrome: true,
-    formData: { role: 'student' }
+    formData: { role: 'student' },
+    departments: CSPC_DEPARTMENTS
   });
 };
 
@@ -35,11 +204,12 @@ exports.register = async (req, res) => {
   };
   const { password, confirm_password: confirmPassword } = req.body;
   const renderError = (message) => {
-    req.flash('error', message);
+    res.locals.errorMsg = [...(res.locals.errorMsg || []), message];
     return res.status(400).render('auth/register', {
       title: 'Create Account',
       hideChrome: true,
-      formData
+      formData,
+      departments: CSPC_DEPARTMENTS
     });
   };
 
@@ -49,12 +219,18 @@ exports.register = async (req, res) => {
   if (!['student', 'instructor', 'staff'].includes(formData.role)) {
     return renderError('Choose either Student, Instructor, or Staff for registration.');
   }
+  if (!CSPC_DEPARTMENTS.includes(formData.department)) {
+    return renderError('Please choose one of the listed CSPC departments.');
+  }
   if (formData.full_name.length > 150 || formData.id_number.length > 30 || formData.email.length > 150 ||
       formData.department.length > 150 || formData.program.length > 150) {
     return renderError('One or more fields exceed the allowed length.');
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
     return renderError('Please enter a valid email address.');
+  }
+  if (!isCspcEmail(formData.email)) {
+    return renderError('Only CSPC email addresses are allowed, such as name@my.cspc.edu.ph.');
   }
   if (password.length < 8) {
     return renderError('Password must be at least 8 characters long.');
@@ -117,6 +293,10 @@ exports.login = async (req, res) => {
     req.flash('error', 'Please enter your School ID or email and password.');
     return res.redirect('/login');
   }
+  if (identifier.includes('@') && !isCspcEmail(identifier)) {
+    req.flash('error', 'Please sign in with your CSPC email address.');
+    return res.redirect('/login');
+  }
 
   try {
     const [rows] = await db.query(
@@ -131,6 +311,11 @@ exports.login = async (req, res) => {
 
     if (!user) {
       req.flash('error', 'No account found with that School ID or email.');
+      return res.redirect('/login');
+    }
+
+    if (!isCspcEmail(user.email)) {
+      req.flash('error', 'Only CSPC email accounts can sign in. Contact the IT Office if your account email needs correction.');
       return res.redirect('/login');
     }
 

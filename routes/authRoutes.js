@@ -17,6 +17,8 @@ const passwordResetLimiter = rateLimit({
 
 router.get('/login', redirectIfAuthed, authController.showLogin);
 router.post('/login', authController.login);
+router.get('/auth/google', authController.startGoogleLogin);
+router.get('/auth/google/callback', authController.completeGoogleLogin);
 router.get('/register', redirectIfAuthed, authController.showRegister);
 router.post('/register', redirectIfAuthed, authController.register);
 router.get('/logout', authController.logout);

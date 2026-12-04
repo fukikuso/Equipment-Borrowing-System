@@ -225,6 +225,8 @@ p { margin: 0 0 8px; }
 .btn-ghost:hover { background: var(--bg); }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger:hover { background: #B91C1C; }
+.btn-google { background: #fff; color: #1f2937; border: 1px solid #d1d5db; text-decoration: none; }
+.btn-google:hover { background: #f9fafb; }
 .btn-sm { padding: 7px 14px; font-size: 13px; }
 .btn-block { width: 100%; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }

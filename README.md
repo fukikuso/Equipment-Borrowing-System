@@ -54,6 +54,16 @@ To enable password resets, also configure `APP_BASE_URL` and the `SMTP_*`
 values. For Gmail, use an App Password instead of your regular account
 password. Do not commit `.env`.
 
+To enable Google sign-in, create an OAuth 2.0 Web application client in
+Google Cloud Console. Add `http://localhost:3000/auth/google/callback` as
+an authorized redirect URI for local development, then set
+`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_CALLBACK_URL` in
+`.env`. Set the callback URL to the matching HTTPS URL in production. The
+Google email must be verified and match an existing active account; Google
+sign-in does not create accounts automatically.
+Registration and both sign-in methods only accept email addresses at
+`cspc.edu.ph` or one of its subdomains, such as `my.cspc.edu.ph`.
+
 For production, set `NODE_ENV=production` and configure `DB_HOST`,
 `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and a newly generated
 `SESSION_SECRET` in the hosting dashboard. Use a non-root database user.
