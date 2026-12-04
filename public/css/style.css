@@ -432,10 +432,31 @@ tbody tr:last-child td { border-bottom: none; }
 .qr-frame img { border-radius: 12px; background: #fff; padding: 10px; box-shadow: var(--shadow-md); }
 
 /* Scanner */
-.scanner-frame { background: #111827; border-radius: var(--radius-lg); height: 340px; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
-.scanner-frame video { width: 100%; height: 100%; object-fit: cover; }
-.scanner-frame .reticle { position: absolute; width: 190px; height: 190px; border: 3px solid var(--amber); border-radius: 16px; pointer-events: none; }
-.scanner-frame .hint { position: absolute; bottom: 16px; background: rgba(0,0,0,0.6); color: #fff; padding: 7px 16px; border-radius: 999px; font-size: 12.5px; }
+.scanner-layout { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
+.scanner-layout > * { min-width: 0; }
+.scanner-results { min-width: 0; scroll-margin-top: 88px; }
+.scanner-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.scanner-tabs .tab-btn { justify-content: center; min-height: 46px; padding: 10px 12px; text-align: center; white-space: normal; }
+.scanner-actions { display: flex; gap: 10px; }
+.scanner-actions .btn { min-height: 48px; }
+.scanner-manual-controls { display: flex; gap: 8px; }
+.scanner-manual-controls input { min-width: 0; }
+.scanner-manual-controls .btn { min-height: 46px; }
+.scanner-status { display: flex; align-items: flex-start; margin-bottom: 14px; padding: 11px 14px; border-radius: var(--radius-md); font-size: 13px; }
+.scanner-status[hidden] { display: none; }
+.scanner-status.is-error { color: #fecaca; background: rgba(127, 29, 29, 0.42); border: 1px solid rgba(248, 113, 113, 0.35); }
+.scanner-status.is-info { color: #dbeafe; background: rgba(30, 64, 175, 0.35); border: 1px solid rgba(96, 165, 250, 0.35); }
+.scanner-frame { background: #111827; border-radius: var(--radius-lg); width: 100%; min-height: 300px; max-height: min(62vh, 480px); aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+.scanner-frame video { width: 100% !important; height: 100% !important; object-fit: cover; }
+.scanner-frame #qr-reader { max-width: 100%; overflow: hidden; }
+.scanner-frame #qr-reader canvas { max-width: 100%; }
+.scanner-frame .reticle { position: absolute; width: min(72%, 240px); aspect-ratio: 1; border: 3px solid var(--amber); border-radius: 16px; pointer-events: none; }
+.scanner-frame .hint { position: absolute; left: 12px; right: 12px; bottom: 12px; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; text-align: center; background: rgba(0,0,0,0.68); color: #fff; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; }
+.scanner-instructions { background: rgba(219, 234, 254, 0.075); border-color: var(--border); }
+.scanner-detail-list { display: grid; gap: 9px; }
+.scanner-detail-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.scanner-detail-row strong { text-align: right; overflow-wrap: anywhere; }
+.scanner-match-table td { vertical-align: top; }
 
 /* Steps (multi-step form) */
 .step-indicator { display: flex; align-items: center; margin-bottom: 26px; }
@@ -612,4 +633,53 @@ tbody tr:last-child td { border-bottom: none; }
 
 @media (max-width: 960px) {
   .app-shell .sidebar { background: rgba(8, 25, 49, 0.99); }
+}
+
+@media (max-width: 800px) {
+  .scanner-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .page-content { padding: 16px 12px; }
+  .app-shell .topbar { gap: 10px; padding: 10px 14px; }
+  .app-shell .topbar-user { gap: 8px; }
+  .app-shell .topbar-user img { width: 34px; height: 34px; }
+  .app-shell .topbar-user > div { min-width: 0; }
+  .app-shell .topbar-user .u-name,
+  .app-shell .topbar-user .u-sub { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .scanner-page-header { margin-bottom: 14px; }
+  .scanner-page-header h1 { font-size: 21px; }
+  .scanner-page-header p { font-size: 13px; }
+  .scanner-panel { padding: 16px; }
+  .scanner-frame { min-height: 0; max-height: none; aspect-ratio: 4 / 3; border-radius: 14px; }
+  .scanner-frame .reticle { width: 70%; }
+  .scanner-frame .hint { bottom: 10px; font-size: 11.5px; }
+  .scanner-tabs { gap: 7px; margin-bottom: 14px; }
+  .scanner-tabs .tab-btn { gap: 5px; padding: 9px 7px; font-size: 12px; }
+  .scanner-actions .btn { min-height: 50px; }
+  .scanner-manual-controls { flex-direction: column; }
+  .scanner-manual-controls .btn { width: 100%; min-height: 48px; }
+  .scanner-instructions { padding: 14px; }
+  .scanner-results .empty-state { padding: 32px 16px; }
+  .scanner-detail-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .scanner-detail-row:last-child { border-bottom: 0; }
+  .scanner-detail-row strong { text-align: left; }
+  .scanner-match-table,
+  .scanner-match-table tbody { display: block; width: 100%; }
+  .scanner-match-table thead { display: none; }
+  .scanner-match-table tbody { display: grid; gap: 10px; }
+  .scanner-match-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: rgba(255, 255, 255, 0.04); }
+  .scanner-match-table tbody td { display: block; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .scanner-match-table tbody td:first-child { grid-column: 1 / -1; font-weight: 600; }
+  .scanner-match-table tbody td:not(:first-child)::before { display: block; margin-bottom: 2px; color: var(--text-faint); font-size: 10px; font-weight: 700; text-transform: uppercase; content: attr(data-label); }
+  .scanner-match-table tbody td:last-child { align-self: end; }
+  .scanner-match-table tbody td:last-child::before { content: none; }
+  .scanner-match-table tbody td:last-child .btn { width: 100%; min-height: 42px; }
+}
+
+@media (max-width: 360px) {
+  .page-content { padding-right: 10px; padding-left: 10px; }
+  .scanner-panel { padding: 13px; }
+  .scanner-tabs .tab-btn { padding-right: 5px; padding-left: 5px; font-size: 11.5px; }
 }
