@@ -25,7 +25,7 @@ exports.dashboard = async (req, res) => {
   const [monthly] = await db.query(
     `SELECT DATE_FORMAT(borrow_date, '%b') AS month, DATE_FORMAT(borrow_date, '%Y-%m') AS ym, COUNT(*) AS total
      FROM borrowings WHERE borrow_date IS NOT NULL AND borrow_date >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
-     GROUP BY ym ORDER BY ym ASC`
+     GROUP BY month, ym ORDER BY ym ASC`
   );
 
   const [mostBorrowed] = await db.query(
