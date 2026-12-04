@@ -18,8 +18,12 @@ FROM requests
 ON DUPLICATE KEY UPDATE quantity = VALUES(quantity);
 
 ALTER TABLE borrowings
-  DROP FOREIGN KEY borrowings_ibfk_1,
-  DROP INDEX request_id,
+  DROP FOREIGN KEY borrowings_ibfk_1;
+
+ALTER TABLE borrowings
+  DROP INDEX request_id;
+
+ALTER TABLE borrowings
   ADD COLUMN request_item_id INT NULL AFTER request_id;
 
 UPDATE borrowings b
@@ -29,10 +33,18 @@ JOIN request_items ri
 SET b.request_item_id = ri.id;
 
 ALTER TABLE borrowings
-  MODIFY COLUMN request_item_id INT NOT NULL,
-  ADD INDEX idx_borrowings_request_id (request_id),
-  ADD UNIQUE INDEX uq_borrowings_request_item_id (request_item_id),
+  MODIFY COLUMN request_item_id INT NOT NULL;
+
+ALTER TABLE borrowings
+  ADD INDEX idx_borrowings_request_id (request_id);
+
+ALTER TABLE borrowings
+  ADD UNIQUE INDEX uq_borrowings_request_item_id (request_item_id);
+
+ALTER TABLE borrowings
   ADD CONSTRAINT fk_borrowings_request
-    FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE,
+    FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE;
+
+ALTER TABLE borrowings
   ADD CONSTRAINT fk_borrowings_request_item
     FOREIGN KEY (request_item_id) REFERENCES request_items(id) ON DELETE CASCADE;

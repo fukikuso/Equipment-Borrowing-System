@@ -20,6 +20,13 @@ function findSingleColumnIndex(indexes, columnName, unique) {
   return null;
 }
 
+function findLeadingColumnIndex(indexes, columnName, unique) {
+  const index = indexes.find((row) => row.Column_name === columnName
+    && Number(row.Seq_in_index) === 1
+    && Number(row.Non_unique) === (unique ? 0 : 1));
+  return index ? index.Key_name : null;
+}
+
 async function inspectSchema(connection) {
   const [itemTables] = await connection.query("SHOW TABLES LIKE 'request_items'");
   const [borrowingColumns] = await connection.query("SHOW COLUMNS FROM borrowings LIKE 'request_item_id'");
@@ -33,22 +40,105 @@ async function inspectSchema(connection) {
     table: match[3]
   }));
   const requestItemColumn = borrowingColumns[0];
-  const requestItemIndex = findSingleColumnIndex(indexes, 'request_item_id', true);
-  const requestItemForeignKey = constraints.some(
-    (constraint) => constraint.column === 'request_item_id' && constraint.table === 'request_items'
-  );
 
   return {
     hasRequestItems: itemTables.length > 0,
     hasRequestItemColumn: Boolean(requestItemColumn),
     requestItemColumnIsRequired: requestItemColumn?.Null === 'NO',
-    requestItemIndex,
-    hasRequestItemForeignKey: requestItemForeignKey,
-    legacyRequestIndex: findSingleColumnIndex(indexes, 'request_id', true),
-    legacyRequestForeignKey: constraints.find(
+    requestItemIndex: findSingleColumnIndex(indexes, 'request_item_id', true),
+    requestItemForeignKey: constraints.find(
+      (constraint) => constraint.column === 'request_item_id' && constraint.table === 'request_items'
+    ),
+    requestIndex: findLeadingColumnIndex(indexes, 'request_id', false),
+    uniqueRequestIndex: findSingleColumnIndex(indexes, 'request_id', true),
+    requestForeignKey: constraints.find(
       (constraint) => constraint.column === 'request_id' && constraint.table === 'requests'
-    )?.name
+    )
   };
+}
+
+async function ensureRequestItems(connection) {
+  const migrationPath = path.join(__dirname, 'migrations', '20261204_multi_equipment_requests.sql');
+  const [createRequestItems, backfillRequestItems] = fs.readFileSync(migrationPath, 'utf8')
+    .split(';')
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+
+  await connection.query(createRequestItems);
+  await connection.query(backfillRequestItems);
+}
+
+async function resumeBorrowingMigration(connection) {
+  let schema = await inspectSchema(connection);
+  const escapeIdentifier = (identifier) => `\`${identifier.replace(/`/g, '``')}\``;
+
+  if (schema.uniqueRequestIndex && schema.requestForeignKey) {
+    await connection.query(
+      `ALTER TABLE borrowings DROP FOREIGN KEY ${escapeIdentifier(schema.requestForeignKey.name)}`
+    );
+    schema = await inspectSchema(connection);
+  }
+
+  if (schema.uniqueRequestIndex) {
+    if (schema.requestForeignKey) {
+      await connection.query(
+        `ALTER TABLE borrowings DROP FOREIGN KEY ${escapeIdentifier(schema.requestForeignKey.name)}`
+      );
+    }
+    await connection.query(
+      `ALTER TABLE borrowings DROP INDEX ${escapeIdentifier(schema.uniqueRequestIndex)}`
+    );
+    schema = await inspectSchema(connection);
+  }
+
+  if (!schema.hasRequestItemColumn) {
+    await connection.query(
+      'ALTER TABLE borrowings ADD COLUMN request_item_id INT NULL AFTER request_id'
+    );
+  }
+
+  await connection.query(
+    `UPDATE borrowings b
+     JOIN request_items ri
+       ON ri.request_id = b.request_id
+      AND ri.equipment_id = b.equipment_id
+     SET b.request_item_id = ri.id
+     WHERE b.request_item_id IS NULL OR b.request_item_id <> ri.id`
+  );
+
+  schema = await inspectSchema(connection);
+  if (!schema.requestItemColumnIsRequired) {
+    await connection.query(
+      'ALTER TABLE borrowings MODIFY COLUMN request_item_id INT NOT NULL'
+    );
+  }
+
+  if (!schema.requestIndex) {
+    await connection.query(
+      'ALTER TABLE borrowings ADD INDEX idx_borrowings_request_id (request_id)'
+    );
+  }
+  if (!schema.requestItemIndex) {
+    await connection.query(
+      'ALTER TABLE borrowings ADD UNIQUE INDEX uq_borrowings_request_item_id (request_item_id)'
+    );
+  }
+
+  schema = await inspectSchema(connection);
+  if (!schema.requestForeignKey) {
+    await connection.query(
+      `ALTER TABLE borrowings
+       ADD CONSTRAINT fk_borrowings_request
+       FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE`
+    );
+  }
+  if (!schema.requestItemForeignKey) {
+    await connection.query(
+      `ALTER TABLE borrowings
+       ADD CONSTRAINT fk_borrowings_request_item
+       FOREIGN KEY (request_item_id) REFERENCES request_items(id) ON DELETE CASCADE`
+    );
+  }
 }
 
 async function verifyData(connection) {
@@ -97,38 +187,23 @@ async function runMigration() {
       && schema.hasRequestItemColumn
       && schema.requestItemColumnIsRequired
       && schema.requestItemIndex
-      && schema.hasRequestItemForeignKey
-      && !schema.legacyRequestIndex) {
+      && schema.requestItemForeignKey
+      && !schema.uniqueRequestIndex) {
       await verifyData(connection);
       console.log('[DB migration] Multi-equipment schema is already up to date.');
       return;
     }
 
-    if (schema.hasRequestItems
-      || schema.hasRequestItemColumn
-      || !schema.legacyRequestIndex
-      || !schema.legacyRequestForeignKey) {
-      throw new Error('Database schema is neither the supported legacy nor migrated state; no changes were made.');
-    }
-
-    const escapeIdentifier = (identifier) => `\`${identifier.replace(/`/g, '``')}\``;
-    const migrationPath = path.join(__dirname, 'migrations', '20261204_multi_equipment_requests.sql');
-    const migrationSql = fs.readFileSync(migrationPath, 'utf8')
-      .replace('DROP FOREIGN KEY borrowings_ibfk_1', `DROP FOREIGN KEY ${escapeIdentifier(schema.legacyRequestForeignKey)}`)
-      .replace('DROP INDEX request_id', `DROP INDEX ${escapeIdentifier(schema.legacyRequestIndex)}`);
-
-    const statements = migrationSql.split(';').map((statement) => statement.trim()).filter(Boolean);
-    for (const statement of statements) {
-      await connection.query(statement);
-    }
+    await ensureRequestItems(connection);
+    await resumeBorrowingMigration(connection);
 
     const migratedSchema = await inspectSchema(connection);
     if (!migratedSchema.hasRequestItems
       || !migratedSchema.hasRequestItemColumn
       || !migratedSchema.requestItemColumnIsRequired
       || !migratedSchema.requestItemIndex
-      || !migratedSchema.hasRequestItemForeignKey
-      || migratedSchema.legacyRequestIndex) {
+      || !migratedSchema.requestItemForeignKey
+      || migratedSchema.uniqueRequestIndex) {
       throw new Error('Multi-equipment migration did not produce the expected schema.');
     }
 
