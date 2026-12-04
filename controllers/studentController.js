@@ -443,12 +443,14 @@ exports.createRequest = async (req, res) => {
     }
 
     req.session.borrowList = [];
-    const [admins] = await db.query("SELECT id FROM users WHERE role = 'admin' AND account_status = 'active'");
+    const [requestReviewers] = await db.query(
+      "SELECT id FROM users WHERE role IN ('admin', 'staff') AND account_status = 'active'"
+    );
     const equipmentNames = items.map((item) => item.equipment_name).join(', ');
     const notificationEquipmentNames = items.slice(0, 2).map((item) => item.equipment_name).join(', ')
       + (items.length > 2 ? ` and ${items.length - 2} more` : '');
-    await Promise.all(admins.map((admin) => notify(
-      admin.id,
+    await Promise.all(requestReviewers.map((reviewer) => notify(
+      reviewer.id,
       'info',
       'New equipment request',
       `${req.session.user.full_name.slice(0, 60)} requested ${notificationEquipmentNames.slice(0, 100)} (${requestCode}).`,
