@@ -421,7 +421,8 @@ tbody tr:last-child td { border-bottom: none; }
 .equip-card .meta { font-size: 12.5px; color: var(--text-muted); display: flex; align-items: center; gap: 5px; }
 .equip-card .qty { font-size: 12.5px; color: var(--success); font-weight: 600; margin-top: 4px; }
 .equip-card .actions { display: flex; gap: 8px; padding: 0 16px 16px; }
-.equip-card .actions .btn { flex: 1; min-width: 0; padding: 9px 10px; font-size: 12.5px; }
+.equip-card .actions .btn { flex: 1; min-width: 0; padding: 6px 8px; gap: 5px; font-size: 11px; line-height: 1.2; }
+.equip-card .actions .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 .borrow-card-overdue { border-left: 4px solid var(--danger); }
 .borrow-card-active { border-left: 4px solid var(--success); }
 .borrow-card-default { border-left: 4px solid var(--border); }
