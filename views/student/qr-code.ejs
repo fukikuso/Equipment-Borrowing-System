@@ -24,13 +24,17 @@
     <h3 class="mb-16">Borrowing Details</h3>
     <div class="text-sm">
       <div class="flex justify-between mb-12"><span class="text-muted">Borrower</span><strong><%= currentUser.full_name %></strong></div>
-      <div class="flex justify-between mb-12"><span class="text-muted">Equipment</span><strong><%= request.equipment_name %> (<%= request.equipment_code %>)</strong></div>
+      <div class="mb-12">
+        <div class="text-muted">Equipment</div>
+        <% requestItems.forEach(function(item) { %>
+          <div class="flex justify-between gap-10 mt-8"><strong><%= item.equipment_name %> (<%= item.equipment_code %>)</strong><span><%= item.quantity %> unit(s)</span></div>
+        <% }); %>
+      </div>
       <div class="flex justify-between mb-12"><span class="text-muted">Request ID</span><strong><%= request.request_code %></strong></div>
       <div class="flex justify-between mb-12"><span class="text-muted">Borrow Date</span><strong><%= borrowing && borrowing.borrow_date ? h.formatDateTime(borrowing.borrow_date) : 'Pending pickup' %></strong></div>
       <div class="flex justify-between mb-12"><span class="text-muted">Return Deadline</span><strong><%= h.formatDateTime(dueDateTime) %></strong></div>
       <div class="flex justify-between mb-12"><span class="text-muted">Purpose</span><strong><%= request.purpose %></strong></div>
       <div class="flex justify-between mb-12"><span class="text-muted">Department / Program</span><strong><%= request.department_program || '—' %></strong></div>
-      <div class="flex justify-between mb-12"><span class="text-muted">Quantity</span><strong><%= request.quantity %> unit(s)</strong></div>
       <div class="flex justify-between"><span class="text-muted">Location</span><strong><%= request.location %></strong></div>
     </div>
     <div class="alert" style="background:var(--teal-light);color:var(--teal-dark);margin-top:16px;margin-bottom:0;">

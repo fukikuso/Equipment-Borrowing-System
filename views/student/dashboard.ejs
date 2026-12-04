@@ -43,9 +43,9 @@
       <div><div class="font-semibold text-sm">Pickup & Return</div><div class="text-xs text-muted">Scan an approved request QR</div></div>
     </a>
     <% } else if (currentUser.role !== 'admin') { %>
-    <a href="/request-equipment" class="card flex items-center gap-12" style="box-shadow:none;border-color:var(--border)">
-      <div class="stat-icon amber"><i data-lucide="file-plus-2"></i></div>
-      <div><div class="font-semibold text-sm">Request Equipment</div><div class="text-xs text-muted">Start a new request</div></div>
+    <a href="/borrow-list" class="card flex items-center gap-12" style="box-shadow:none;border-color:var(--border)">
+      <div class="stat-icon amber"><i data-lucide="shopping-basket"></i></div>
+      <div><div class="font-semibold text-sm">Borrow List</div><div class="text-xs text-muted">Review items for one request</div></div>
     </a>
     <% } %>
     <% if (!['staff', 'admin'].includes(currentUser.role)) { %>
@@ -139,9 +139,12 @@
             <a href="/qr-scanner" class="btn btn-outline btn-sm btn-block request-action">Scan Pickup / Return</a>
           <% } else if (currentUser.role === 'admin') { %>
           <% } else if (e.quantity_available > 0 && e.maintenance_status === 'Operational') { %>
-            <a href="/request-equipment?equipment=<%= e.id %>" class="btn btn-primary btn-sm btn-block request-action">Request</a>
+            <form action="/borrow-list/items" method="POST">
+              <input type="hidden" name="equipment_id" value="<%= e.id %>">
+              <button type="submit" class="btn btn-primary btn-sm btn-block request-action"><i data-lucide="plus"></i> Add to Borrow List</button>
+            </form>
           <% } else { %>
-            <button type="button" class="btn btn-primary btn-sm btn-block request-action" disabled>Request</button>
+            <button type="button" class="btn btn-primary btn-sm btn-block request-action" disabled>Unavailable</button>
           <% } %>
         </div>
         <% }); %>

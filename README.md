@@ -109,6 +109,13 @@ Reset links expire after 30 minutes and can only be used once. If SMTP is
 not configured, the app reports the configuration error rather than
 pretending an email was sent.
 
+For an existing database, also run
+`database/migrations/20261204_multi_equipment_requests.sql` once before
+deploying the multi-equipment request update. It creates request line items,
+backfills existing requests, and updates borrowing records so each item in a
+combined request can be tracked and returned independently. Fresh databases
+receive the same tables from `database/schema.sql`.
+
 For development with auto-restart on file changes:
 
 ```bash

@@ -67,22 +67,38 @@ exports.requestsList = async (req, res) => {
   if (status && status !== 'all') { where.push('r.status = ?'); params.push(status); }
   if (equipmentStatus && equipmentStatus !== 'all') {
     if (equipmentStatus === 'Archived') {
-      where.push("e.status = 'archived'");
+      where.push(`EXISTS (
+        SELECT 1 FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+        WHERE ri.request_id = r.id AND item_equipment.status = 'archived'
+      )`);
     } else {
-      where.push("e.status = 'active' AND e.maintenance_status = ?");
+      where.push(`EXISTS (
+        SELECT 1 FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+        WHERE ri.request_id = r.id AND item_equipment.status = 'active' AND item_equipment.maintenance_status = ?
+      )`);
       params.push(equipmentStatus);
     }
   }
   if (q) {
-    where.push(`(r.request_code LIKE ? OR u.full_name LIKE ? OR e.name LIKE ? OR e.equipment_code LIKE ?
-      OR CASE WHEN e.status = 'archived' THEN 'Archived' ELSE e.maintenance_status END LIKE ?)`);
+    where.push(`(r.request_code LIKE ? OR u.full_name LIKE ? OR EXISTS (
+      SELECT 1 FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+      WHERE ri.request_id = r.id AND (item_equipment.name LIKE ? OR item_equipment.equipment_code LIKE ?
+        OR CASE WHEN item_equipment.status = 'archived' THEN 'Archived' ELSE item_equipment.maintenance_status END LIKE ?)
+    ))`);
     params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   const [rows] = await db.query(
     `SELECT r.*, u.full_name AS borrower_name, u.id_number, u.role AS borrower_role,
-            e.name AS equipment_name, e.equipment_code,
-            CASE WHEN e.status = 'archived' THEN 'Archived' ELSE e.maintenance_status END AS equipment_status
+            (SELECT GROUP_CONCAT(CONCAT(item_equipment.name, ' x ', ri.quantity) ORDER BY ri.id SEPARATOR ', ')
+             FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment_name,
+            (SELECT GROUP_CONCAT(item_equipment.equipment_code ORDER BY ri.id SEPARATOR ', ')
+             FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment_code,
+            (SELECT GROUP_CONCAT(DISTINCT CASE WHEN item_equipment.status = 'archived' THEN 'Archived' ELSE item_equipment.maintenance_status END SEPARATOR ', ')
+             FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment_status
      FROM requests r JOIN users u ON u.id = r.user_id JOIN equipment e ON e.id = r.equipment_id
      WHERE ${where.join(' AND ')} ORDER BY r.created_at DESC LIMIT 200`,
     params
@@ -113,12 +129,21 @@ exports.requestDetails = async (req, res) => {
     req.flash('error', 'Request not found.');
     return res.redirect('/admin/requests');
   }
-  const [[borrowing]] = await db.query(
-    `SELECT b.*, releaser.full_name AS released_by_name, receiver.full_name AS received_by_name
+  const [requestItems] = await db.query(
+    `SELECT ri.*, e.name AS equipment_name, e.equipment_code, e.location, e.quantity_available
+     FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+     WHERE ri.request_id = ? ORDER BY ri.id`,
+    [request.id]
+  );
+  const [borrowings] = await db.query(
+    `SELECT b.*, e.name AS equipment_name, e.equipment_code, ri.quantity,
+            releaser.full_name AS released_by_name, receiver.full_name AS received_by_name
      FROM borrowings b
+     JOIN request_items ri ON ri.id = b.request_item_id
+     JOIN equipment e ON e.id = b.equipment_id
      LEFT JOIN users releaser ON releaser.id = b.released_by
      LEFT JOIN users receiver ON receiver.id = b.received_by
-     WHERE b.request_id = ?`,
+     WHERE b.request_id = ? ORDER BY b.id`,
     [request.id]
   );
 
@@ -126,7 +151,8 @@ exports.requestDetails = async (req, res) => {
     title: `Request ${request.request_code}`,
     active: 'requests',
     request,
-    borrowing: borrowing || null
+    requestItems,
+    borrowings
   });
 };
 
@@ -171,7 +197,15 @@ exports.equipmentList = async (req, res) => {
   let where = ['1=1'];
   const params = [];
 
-  if (category && category !== 'all') { where.push('c.name = ?'); params.push(category); }
+  if (category && category !== 'all') {
+    where.push(`EXISTS (
+      SELECT 1 FROM request_items ri
+      JOIN equipment category_equipment ON category_equipment.id = ri.equipment_id
+      JOIN categories request_category ON request_category.id = category_equipment.category_id
+      WHERE ri.request_id = r.id AND request_category.name = ?
+    )`);
+    params.push(category);
+  }
   if (status && status !== 'all') {
     if (status === 'archived') where.push('e.status = "archived"');
     else { where.push('e.status = "active"'); where.push('e.maintenance_status = ?'); params.push(status); }
@@ -446,9 +480,13 @@ exports.userDetails = async (req, res) => {
   if (!targetUser) { req.flash('error', 'User not found.'); return res.redirect('/admin/users'); }
 
   const [history] = await db.query(
-    `SELECT r.request_code, e.name AS equipment_name, r.status, r.created_at, b.borrow_date, b.return_date
-     FROM requests r JOIN equipment e ON e.id = r.equipment_id
-     LEFT JOIN borrowings b ON b.request_id = r.id
+    `SELECT r.request_code, r.status, r.created_at,
+            (SELECT GROUP_CONCAT(CONCAT(item_equipment.name, ' x ', ri.quantity) ORDER BY ri.id SEPARATOR ', ')
+             FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment_name,
+            (SELECT MIN(b.borrow_date) FROM borrowings b WHERE b.request_id = r.id) AS borrow_date,
+            (SELECT MAX(b.return_date) FROM borrowings b WHERE b.request_id = r.id) AS return_date
+     FROM requests r
      WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 30`,
     [targetUser.id]
   );
@@ -483,25 +521,42 @@ exports.reports = async (req, res) => {
   const { from, to, category, department, report_type } = req.query;
   const type = report_type || 'daily';
 
-  let where = ['1=1'];
-  const params = [];
-  if (from) { where.push('r.created_at >= ?'); params.push(from); }
-  if (to) { where.push('r.created_at <= ?'); params.push(`${to} 23:59:59`); }
-  if (category && category !== 'all') { where.push('c.name = ?'); params.push(category); }
-  if (department && department !== 'all') { where.push('r.department_program = ?'); params.push(department); }
+  const requestWhere = ['1=1'];
+  const requestParams = [];
+  if (from) { requestWhere.push('r.created_at >= ?'); requestParams.push(from); }
+  if (to) { requestWhere.push('r.created_at <= ?'); requestParams.push(`${to} 23:59:59`); }
+  if (department && department !== 'all') { requestWhere.push('r.department_program = ?'); requestParams.push(department); }
+
+  const summaryWhere = [...requestWhere];
+  const summaryParams = [...requestParams];
+  const equipmentWhere = [...requestWhere];
+  const equipmentParams = [...requestParams];
+  if (category && category !== 'all') {
+    summaryWhere.push(`EXISTS (
+      SELECT 1 FROM request_items ri
+      JOIN equipment e ON e.id = ri.equipment_id
+      JOIN categories c ON c.id = e.category_id
+      WHERE ri.request_id = r.id AND c.name = ?
+    )`);
+    summaryParams.push(category);
+    equipmentWhere.push('c.name = ?');
+    equipmentParams.push(category);
+  }
 
   const [summary] = await db.query(
-    `SELECT DATE(r.created_at) AS day, COUNT(*) AS total
-     FROM requests r JOIN equipment e ON e.id = r.equipment_id LEFT JOIN categories c ON c.id = e.category_id
-     WHERE ${where.join(' AND ')} GROUP BY day ORDER BY day DESC LIMIT 30`,
-    params
+    `SELECT DATE(r.created_at) AS day, COUNT(DISTINCT r.id) AS total
+     FROM requests r
+     WHERE ${summaryWhere.join(' AND ')} GROUP BY day ORDER BY day DESC LIMIT 30`,
+    summaryParams
   );
 
   const [mostBorrowed] = await db.query(
-    `SELECT e.name, COUNT(*) AS total FROM requests r JOIN equipment e ON e.id = r.equipment_id
+    `SELECT e.name, SUM(ri.quantity) AS total
+     FROM requests r JOIN request_items ri ON ri.request_id = r.id
+     JOIN equipment e ON e.id = ri.equipment_id
      LEFT JOIN categories c ON c.id = e.category_id
-     WHERE ${where.join(' AND ')} GROUP BY e.id ORDER BY total DESC LIMIT 10`,
-    params
+     WHERE ${equipmentWhere.join(' AND ')} GROUP BY e.id ORDER BY total DESC LIMIT 10`,
+    equipmentParams
   );
 
   const [overdueReport] = await db.query(
@@ -535,10 +590,17 @@ exports.reports = async (req, res) => {
 
 exports.exportReportCsv = async (req, res) => {
   const [rows] = await db.query(
-    `SELECT r.request_code, u.full_name AS borrower, e.name AS equipment, r.status,
-            r.date_needed, r.expected_return_date, b.borrow_date, b.return_date, b.condition_after
-     FROM requests r JOIN users u ON u.id = r.user_id JOIN equipment e ON e.id = r.equipment_id
-     LEFT JOIN borrowings b ON b.request_id = r.id ORDER BY r.created_at DESC`
+    `SELECT r.request_code, u.full_name AS borrower,
+            (SELECT GROUP_CONCAT(CONCAT(e.name, ' x ', ri.quantity) ORDER BY ri.id SEPARATOR '; ')
+             FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment,
+            r.status, r.date_needed, r.expected_return_date,
+            (SELECT MIN(b.borrow_date) FROM borrowings b WHERE b.request_id = r.id) AS borrow_date,
+            (SELECT MAX(b.return_date) FROM borrowings b WHERE b.request_id = r.id) AS return_date,
+            (SELECT GROUP_CONCAT(DISTINCT b.condition_after SEPARATOR '; ')
+             FROM borrowings b WHERE b.request_id = r.id AND b.condition_after IS NOT NULL) AS condition_after
+     FROM requests r JOIN users u ON u.id = r.user_id
+     ORDER BY r.created_at DESC`
   );
 
   const header = 'Request ID,Borrower,Equipment,Status,Date Needed,Expected Return,Borrow Date,Return Date,Condition\n';

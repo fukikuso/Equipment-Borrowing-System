@@ -1,0 +1,68 @@
+<%- include('../partials/app-open', {sidebarType: 'student'}) %>
+
+<div class="breadcrumb"><a href="/dashboard">Home</a> <i data-lucide="chevron-right" style="width:13px;height:13px"></i> <span>Borrow List</span></div>
+<div class="page-header flex justify-between items-center" style="flex-wrap:wrap;gap:12px;">
+  <div>
+    <h1>Borrow List</h1>
+    <p>Add 3 to 5 or more different equipment items, then submit them together in one request.</p>
+    <p class="text-sm text-muted"><strong><%= items.length %></strong> equipment item<%= items.length === 1 ? '' : 's' %> selected</p>
+  </div>
+  <a href="/equipment" class="btn btn-outline"><i data-lucide="plus"></i> Browse Equipment</a>
+</div>
+
+<div class="card card-flush">
+  <% if (items.length === 0) { %>
+    <div class="empty-state">
+      <i data-lucide="shopping-basket"></i>
+      <h3>Your borrow list is empty</h3>
+      <p>Browse the equipment catalog and add the items you want to borrow.</p>
+      <a href="/equipment" class="btn btn-primary mt-16"><i data-lucide="search"></i> Browse Equipment</a>
+    </div>
+  <% } else { %>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Equipment</th><th>Availability</th><th>Location</th><th>Action</th></tr></thead>
+        <tbody>
+          <% items.forEach(function(item) { %>
+          <tr>
+            <td>
+              <div class="flex items-center gap-10">
+                <% if (item.catalogImage) { %>
+                  <img src="<%= item.catalogImage %>" alt="<%= item.name %>" style="width:44px;height:44px;border-radius:10px;object-fit:cover;">
+                <% } else { %>
+                  <div class="stat-icon teal" style="width:44px;height:44px;"><i data-lucide="box"></i></div>
+                <% } %>
+                <div>
+                  <div class="font-semibold"><%= item.name %></div>
+                  <div class="text-xs text-muted"><%= item.equipment_code %></div>
+                </div>
+              </div>
+            </td>
+            <td>
+              <% if (item.status === 'active' && item.maintenance_status === 'Operational' && item.quantity_available > 0) { %>
+                <span class="badge badge-success"><%= item.quantity_available %> available</span>
+              <% } else { %>
+                <span class="badge badge-danger"><%= item.status !== 'active' ? 'Unavailable' : item.maintenance_status %></span>
+              <% } %>
+            </td>
+            <td><%= item.location || '—' %></td>
+            <td>
+              <form action="/borrow-list/items/<%= item.id %>/remove" method="POST">
+                <button type="submit" class="btn btn-outline btn-sm"><i data-lucide="trash-2"></i> Remove</button>
+              </form>
+            </td>
+          </tr>
+          <% }); %>
+        </tbody>
+      </table>
+    </div>
+    <div class="flex justify-between items-center" style="padding:16px;flex-wrap:wrap;gap:12px;">
+      <form action="/borrow-list/clear" method="POST">
+        <button type="submit" class="btn btn-outline">Clear List</button>
+      </form>
+      <a href="/request-equipment" class="btn btn-primary"><i data-lucide="arrow-right"></i> Continue to Request</a>
+    </div>
+  <% } %>
+</div>
+
+<%- include('../partials/app-close') %>

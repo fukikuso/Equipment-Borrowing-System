@@ -31,7 +31,7 @@
           }
         %>
         <tr onclick="location.href='/requests/<%= r.id %>'" style="cursor:pointer">
-          <td class="font-semibold"><%= r.equipment_name %> <span class="text-xs text-muted">(<%= r.equipment_code %>)</span></td>
+          <td class="font-semibold"><%= r.equipment_name %></td>
           <td><%= r.request_code %></td>
           <td><%= r.borrow_date ? h.formatDate(r.borrow_date) : '—' %></td>
           <td><%= r.return_date ? h.formatDate(r.return_date) : '—' %></td>

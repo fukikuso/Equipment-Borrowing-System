@@ -8,6 +8,12 @@ function genToken() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.toUpperCase();
 }
 
+function summarizeEquipment(items) {
+  const names = items.slice(0, 2).map((item) => item.equipment_name).join(', ');
+  const remaining = items.length - 2;
+  return `${names}${remaining > 0 ? ` and ${remaining} more` : ''}`.slice(0, 130);
+}
+
 /** Admin marks a submitted request as being actively reviewed. */
 async function markUnderReview(requestId, staffId, req) {
   await db.query('UPDATE requests SET status = "under_review" WHERE id = ? AND status = "submitted"', [requestId]);
@@ -22,31 +28,40 @@ async function approveRequest(requestId, staffId, req) {
     throw new Error('Only pending requests can be approved.');
   }
 
-  const availability = await checkAvailability(
-    request.equipment_id,
-    request.quantity,
-    request.date_needed,
-    request.expected_return_date,
-    request.id
+  const [items] = await db.query(
+    `SELECT ri.*, e.name AS equipment_name
+     FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+     WHERE ri.request_id = ? ORDER BY ri.id`,
+    [request.id]
   );
-  if (!availability.ok) throw new Error(availability.reason);
+  if (items.length === 0) throw new Error('This request has no equipment items.');
+
+  for (const item of items) {
+    const availability = await checkAvailability(
+      item.equipment_id,
+      item.quantity,
+      request.date_needed,
+      request.expected_return_date,
+      request.id
+    );
+    if (!availability.ok) throw new Error(`${item.equipment_name}: ${availability.reason}`);
+  }
 
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
+  const equipmentSummary = summarizeEquipment(items);
   await db.query(
     'UPDATE requests SET status = "ready_for_pickup", reviewed_by = ?, reviewed_at = ?, ready_at = ? WHERE id = ?',
     [staffId, now, now, requestId]
   );
 
-  const [[equipment]] = await db.query('SELECT name FROM equipment WHERE id = ?', [request.equipment_id]);
-
   await notify(
     request.user_id,
     'approved',
     'Request approved',
-    `Your request for ${equipment.name} has been approved and is ready for pickup.`,
+    `Your request for ${equipmentSummary} has been approved and is ready for pickup.`,
     requestId
   );
-  await logAudit(staffId, `Approved request #${request.request_code}`, 'Requests', `Equipment: ${equipment.name}`, req);
+  await logAudit(staffId, `Approved request #${request.request_code}`, 'Requests', `Equipment: ${items.map((item) => item.equipment_name).join(', ')}`, req);
 
   return request;
 }
@@ -64,13 +79,18 @@ async function rejectRequest(requestId, staffId, reason, req) {
     [reason, staffId, requestId]
   );
 
-  const [[equipment]] = await db.query('SELECT name FROM equipment WHERE id = ?', [request.equipment_id]);
+  const [items] = await db.query(
+    `SELECT e.name AS equipment_name
+     FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+     WHERE ri.request_id = ? ORDER BY ri.id`,
+    [request.id]
+  );
 
   await notify(
     request.user_id,
     'rejected',
     'Request rejected',
-    `Your request for ${equipment.name} was rejected: ${reason}`,
+    `Your request for ${summarizeEquipment(items)} was rejected: ${reason.slice(0, 80)}`,
     requestId
   );
   await logAudit(staffId, `Rejected request #${request.request_code}`, 'Requests', reason, req);
@@ -89,31 +109,63 @@ async function releaseBorrowing(requestId, staffId, req) {
     throw new Error('This request is not ready for pickup.');
   }
 
-  const [[equipment]] = await db.query('SELECT * FROM equipment WHERE id = ?', [request.equipment_id]);
-  if (equipment.quantity_available < request.quantity) {
-    throw new Error('Not enough units currently available to release.');
-  }
+  const [items] = await db.query(
+    `SELECT ri.*, e.name AS equipment_name, e.condition_status, e.quantity_available
+     FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+     WHERE ri.request_id = ? ORDER BY ri.id`,
+    [request.id]
+  );
+  if (items.length === 0) throw new Error('This request has no equipment items.');
 
   const dueDate = `${request.expected_return_date} ${request.expected_return_time || '17:00:00'}`;
-  const token = genToken();
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[lockedRequest]] = await connection.query(
+      'SELECT status FROM requests WHERE id = ? FOR UPDATE',
+      [request.id]
+    );
+    if (!lockedRequest || lockedRequest.status !== 'ready_for_pickup') {
+      throw new Error('This request is not ready for pickup.');
+    }
 
-  await db.query(
-    `INSERT INTO borrowings (request_id, user_id, equipment_id, qr_token, borrow_date, due_date, condition_before, released_by, status)
-     VALUES (?, ?, ?, ?, NOW(), ?, ?, ?, 'active')`,
-    [request.id, request.user_id, request.equipment_id, token, dueDate, equipment.condition_status, staffId]
-  );
+    for (const item of items) {
+      const [[equipment]] = await connection.query(
+        'SELECT quantity_available, condition_status FROM equipment WHERE id = ? FOR UPDATE',
+        [item.equipment_id]
+      );
+      if (!equipment || equipment.quantity_available < item.quantity) {
+        throw new Error(`Not enough ${item.equipment_name} currently available to release.`);
+      }
 
-  await db.query('UPDATE equipment SET quantity_available = quantity_available - ? WHERE id = ?', [request.quantity, equipment.id]);
-  await db.query('UPDATE requests SET status = "borrowed" WHERE id = ?', [request.id]);
+      await connection.query(
+        `INSERT INTO borrowings (request_id, request_item_id, user_id, equipment_id, qr_token, borrow_date, due_date, condition_before, released_by, status)
+         VALUES (?, ?, ?, ?, ?, NOW(), ?, ?, ?, 'active')`,
+        [request.id, item.id, request.user_id, item.equipment_id, genToken(), dueDate, equipment.condition_status, staffId]
+      );
+      await connection.query(
+        'UPDATE equipment SET quantity_available = quantity_available - ? WHERE id = ?',
+        [item.quantity, item.equipment_id]
+      );
+    }
+    await connection.query('UPDATE requests SET status = "borrowed" WHERE id = ?', [request.id]);
+    await connection.commit();
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
 
+  const equipmentNames = items.map((item) => item.equipment_name).join(', ');
   await notify(
     request.user_id,
     'info',
     'Equipment released',
-    `${equipment.name} has been released to you. Please return it by the due date.`,
+    `${summarizeEquipment(items)} has been released to you. Please return it by the due date.`,
     request.id
   );
-  await logAudit(staffId, `Released ${equipment.name} for request #${request.request_code}`, 'Borrowings', `Borrower ID ${request.user_id}`, req);
+  await logAudit(staffId, `Released equipment for request #${request.request_code}`, 'Borrowings', `Items: ${equipmentNames}; borrower ID ${request.user_id}`, req);
 
   return { requestId: request.id };
 }
@@ -123,34 +175,67 @@ async function releaseBorrowing(requestId, staffId, req) {
  * available pool; damaged/missing units are auto-flagged for maintenance.
  */
 async function returnBorrowing(borrowingId, staffId, condition, remarks, req) {
-  const [[borrowing]] = await db.query('SELECT * FROM borrowings WHERE id = ?', [borrowingId]);
-  if (!borrowing) throw new Error('Borrowing record not found.');
-  if (borrowing.status === 'returned') throw new Error('This item has already been returned.');
-
-  const [[equipment]] = await db.query('SELECT * FROM equipment WHERE id = ?', [borrowing.equipment_id]);
-  const [[request]] = await db.query('SELECT * FROM requests WHERE id = ?', [borrowing.request_id]);
-
-  await db.query(
-    `UPDATE borrowings SET return_date = NOW(), condition_after = ?, remarks = ?, received_by = ?, status = 'returned' WHERE id = ?`,
-    [condition, remarks || null, staffId, borrowingId]
-  );
-  await db.query('UPDATE requests SET status = "completed" WHERE id = ?', [borrowing.request_id]);
-
+  let borrowing;
+  let equipment;
+  let request;
   const needsMaintenance = condition === 'Damaged' || condition === 'Missing Parts';
-
-  if (needsMaintenance) {
-    await db.query('UPDATE equipment SET maintenance_status = "Under Maintenance" WHERE id = ?', [equipment.id]);
-    await db.query(
-      `INSERT INTO maintenance_logs (equipment_id, problem, reported_by, date_reported, status, notes)
-       VALUES (?, ?, ?, CURDATE(), 'Scheduled', ?)`,
-      [equipment.id, `Reported as "${condition}" upon return`, staffId, remarks || null]
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    [[borrowing]] = await connection.query(
+      `SELECT b.*, ri.quantity
+       FROM borrowings b JOIN request_items ri ON ri.id = b.request_item_id
+       WHERE b.id = ? FOR UPDATE`,
+      [borrowingId]
     );
-    await notify(null, 'maintenance', 'Equipment flagged for maintenance', `${equipment.name} was returned as "${condition}" and has been flagged for maintenance.`, null);
-  } else {
-    // Good or Minor Damage: unit goes back into the available pool.
-    await db.query('UPDATE equipment SET quantity_available = quantity_available + ? WHERE id = ?', [request.quantity, equipment.id]);
+    if (!borrowing) throw new Error('Borrowing record not found.');
+    if (!['active', 'overdue'].includes(borrowing.status)) throw new Error('This item has already been returned.');
+
+    [[request]] = await connection.query('SELECT * FROM requests WHERE id = ? FOR UPDATE', [borrowing.request_id]);
+    [[equipment]] = await connection.query('SELECT * FROM equipment WHERE id = ? FOR UPDATE', [borrowing.equipment_id]);
+    await connection.query(
+      `UPDATE borrowings SET return_date = NOW(), condition_after = ?, remarks = ?, received_by = ?, status = 'returned' WHERE id = ?`,
+      [condition, remarks || null, staffId, borrowingId]
+    );
+
+    const [[{ remainingBorrowings }]] = await connection.query(
+      "SELECT COUNT(*) AS remainingBorrowings FROM borrowings WHERE request_id = ? AND status IN ('active','overdue')",
+      [borrowing.request_id]
+    );
+    if (remainingBorrowings === 0) {
+      await connection.query('UPDATE requests SET status = "completed" WHERE id = ?', [borrowing.request_id]);
+    }
+
+    if (needsMaintenance) {
+      await connection.query('UPDATE equipment SET maintenance_status = "Under Maintenance" WHERE id = ?', [equipment.id]);
+      await connection.query(
+        `INSERT INTO maintenance_logs (equipment_id, problem, reported_by, date_reported, status, notes)
+         VALUES (?, ?, ?, CURDATE(), 'Scheduled', ?)`,
+        [equipment.id, `Reported as "${condition}" upon return`, staffId, remarks || null]
+      );
+    } else {
+      await connection.query('UPDATE equipment SET quantity_available = quantity_available + ? WHERE id = ?', [borrowing.quantity, equipment.id]);
+    }
+    await connection.commit();
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
   }
 
+  if (needsMaintenance) {
+    const [admins] = await db.query(
+      "SELECT id FROM users WHERE role IN ('admin','staff') AND account_status = 'active'"
+    );
+    await Promise.all(admins.map((admin) => notify(
+      admin.id,
+      'maintenance',
+      'Equipment flagged for maintenance',
+      `${equipment.name} was returned as "${condition}" and has been flagged for maintenance.`,
+      null
+    )));
+  }
   await notify(
     borrowing.user_id,
     'returned',

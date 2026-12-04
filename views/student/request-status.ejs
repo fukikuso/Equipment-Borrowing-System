@@ -5,7 +5,7 @@
 <div class="page-header flex justify-between items-center" style="flex-wrap:wrap;gap:10px;">
   <div>
     <h1>Request <%= request.request_code %></h1>
-    <p><%= request.equipment_name %> (<%= request.equipment_code %>)</p>
+    <p><%= requestItems.length %> equipment item(s)</p>
   </div>
   <span class="badge <%= h.badgeClass(request.status) %>" style="font-size:13px;padding:6px 14px;"><%= h.statusLabel(request.status) %></span>
 </div>
@@ -15,7 +15,17 @@
     <h3 class="mb-16">Request Details</h3>
     <div class="text-sm">
       <div class="mb-12"><span class="text-muted">Purpose</span><br><strong><%= request.purpose %></strong></div>
-      <div class="mb-12"><span class="text-muted">Quantity</span><br><strong><%= request.quantity %> unit(s)</strong></div>
+      <div class="mb-12">
+        <span class="text-muted">Requested Equipment</span>
+        <% requestItems.forEach(function(item) {
+          const itemBorrowing = borrowings.find(function(b) { return b.request_item_id === item.id; });
+        %>
+          <div class="flex justify-between gap-10 mt-8">
+            <strong><%= item.equipment_name %> (<%= item.equipment_code %>) x <%= item.quantity %></strong>
+            <span class="text-muted"><%= itemBorrowing ? h.statusLabel(itemBorrowing.status) : h.statusLabel(request.status) %></span>
+          </div>
+        <% }); %>
+      </div>
       <div class="mb-12"><span class="text-muted">Date Needed</span><br><strong><%= h.formatDate(request.date_needed) %> <%= request.time_needed ? h.formatTime('1970-01-01T' + request.time_needed) : '' %></strong></div>
       <div class="mb-12"><span class="text-muted">Expected Return</span><br><strong><%= h.formatDate(request.expected_return_date) %> <%= request.expected_return_time ? h.formatTime('1970-01-01T' + request.expected_return_time) : '' %></strong></div>
       <% if (request.activity_event) { %><div class="mb-12"><span class="text-muted">Activity / Event</span><br><strong><%= request.activity_event %></strong></div><% } %>
@@ -49,7 +59,6 @@
       const order = ['submitted','under_review','approved','ready_for_pickup','borrowed','returned','completed'];
       const labels = { submitted: 'Request Submitted', under_review: 'Under Review', approved: 'Approved', ready_for_pickup: 'Ready for Pickup', borrowed: 'Borrowed', returned: 'Returned', completed: 'Completed' };
       let statusIndex = order.indexOf(request.status);
-      if (['borrowed'].includes(request.status) && borrowing && ['returned'].includes(borrowing.status)) statusIndex = order.indexOf('completed');
       const steps = ['submitted','ready_for_pickup','borrowed','completed'];
     %>
       <div class="timeline">

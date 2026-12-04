@@ -11,6 +11,7 @@
     <a href="/dashboard" class="sidebar-link <%= active === 'dashboard' ? 'active' : '' %>"><i data-lucide="layout-dashboard"></i> Dashboard</a>
     <a href="/equipment" class="sidebar-link <%= active === 'equipment' ? 'active' : '' %>"><i data-lucide="package"></i> Equipment</a>
     <% if (!currentUser || !['staff', 'admin'].includes(currentUser.role)) { %>
+    <a href="/borrow-list" class="sidebar-link <%= active === 'borrow-list' ? 'active' : '' %>"><i data-lucide="shopping-basket"></i> Borrow List</a>
     <a href="/request-equipment" class="sidebar-link <%= active === 'request' ? 'active' : '' %>"><i data-lucide="file-plus-2"></i> Request Equipment</a>
     <% } %>
     <% if (!currentUser || !['staff', 'admin'].includes(currentUser.role)) { %>

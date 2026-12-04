@@ -42,7 +42,7 @@
           <td class="font-semibold"><%= r.request_code %></td>
           <td><%= r.borrower_name %><br><span class="text-xs text-muted"><%= r.id_number %></span></td>
           <td><%= r.equipment_name %><br><span class="text-xs text-muted"><%= r.equipment_code %></span></td>
-          <td><span class="badge <%= h.badgeClass(r.equipment_status) %>"><%= r.equipment_status %></span></td>
+          <td class="text-xs"><%= r.equipment_status %></td>
           <td class="text-sm" style="max-width:160px;"><%= r.purpose %></td>
           <td class="text-sm"><%= h.formatDate(r.date_needed) %></td>
           <td class="text-sm"><%= h.formatDate(r.expected_return_date) %></td>

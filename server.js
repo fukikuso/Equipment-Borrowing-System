@@ -125,11 +125,18 @@ app.get('/search/suggestions', async (req, res) => {
     if (user.role === 'admin' || user.role === 'staff') {
       const [rows] = await db.query(
         `SELECT r.id, r.request_code, r.status, u.full_name AS borrower_name,
-                e.name AS equipment_name, e.equipment_code
+                (SELECT GROUP_CONCAT(e.name ORDER BY ri.id SEPARATOR ', ')
+                 FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+                 WHERE ri.request_id = r.id) AS equipment_name,
+                (SELECT GROUP_CONCAT(e.equipment_code ORDER BY ri.id SEPARATOR ', ')
+                 FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+                 WHERE ri.request_id = r.id) AS equipment_code
          FROM requests r
          JOIN users u ON u.id = r.user_id
-         JOIN equipment e ON e.id = r.equipment_id
-         WHERE r.request_code LIKE ? OR u.full_name LIKE ? OR e.name LIKE ? OR e.equipment_code LIKE ?
+         WHERE r.request_code LIKE ? OR u.full_name LIKE ? OR EXISTS (
+           SELECT 1 FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+           WHERE ri.request_id = r.id AND (item_equipment.name LIKE ? OR item_equipment.equipment_code LIKE ?)
+         )
          ORDER BY r.created_at DESC LIMIT 8`,
         [pattern, pattern, pattern, pattern]
       );
@@ -151,10 +158,15 @@ app.get('/search/suggestions', async (req, res) => {
         [pattern, pattern, pattern, pattern]
       );
       const [requests] = await db.query(
-        `SELECT r.id, r.request_code, r.status, e.name AS equipment_name
+        `SELECT r.id, r.request_code, r.status,
+                (SELECT GROUP_CONCAT(e.name ORDER BY ri.id SEPARATOR ', ')
+                 FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+                 WHERE ri.request_id = r.id) AS equipment_name
          FROM requests r
-         JOIN equipment e ON e.id = r.equipment_id
-         WHERE r.user_id = ? AND (r.request_code LIKE ? OR e.name LIKE ?)
+         WHERE r.user_id = ? AND (r.request_code LIKE ? OR EXISTS (
+           SELECT 1 FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+           WHERE ri.request_id = r.id AND item_equipment.name LIKE ?
+         ))
          ORDER BY r.created_at DESC LIMIT 4`,
         [user.id, pattern, pattern]
       );

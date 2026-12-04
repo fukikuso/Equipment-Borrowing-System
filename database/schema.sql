@@ -13,6 +13,7 @@ DROP TABLE IF EXISTS audit_trail;
 DROP TABLE IF EXISTS maintenance_logs;
 DROP TABLE IF EXISTS notifications;
 DROP TABLE IF EXISTS borrowings;
+DROP TABLE IF EXISTS request_items;
 DROP TABLE IF EXISTS requests;
 DROP TABLE IF EXISTS equipment;
 DROP TABLE IF EXISTS categories;
@@ -104,11 +105,27 @@ CREATE TABLE requests (
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
+-- REQUEST ITEMS
+-- ------------------------------------------------------------
+CREATE TABLE request_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  request_id INT NOT NULL,
+  equipment_id INT NOT NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_request_items_request_equipment (request_id, equipment_id),
+  KEY idx_request_items_equipment (equipment_id),
+  FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE,
+  FOREIGN KEY (equipment_id) REFERENCES equipment(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
 -- BORROWINGS (created once a request is picked up / released)
 -- ------------------------------------------------------------
 CREATE TABLE borrowings (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  request_id INT NOT NULL UNIQUE,
+  request_id INT NOT NULL,
+  request_item_id INT NOT NULL,
   user_id INT NOT NULL,
   equipment_id INT NOT NULL,
   qr_token VARCHAR(64) NOT NULL UNIQUE,
@@ -122,7 +139,10 @@ CREATE TABLE borrowings (
   received_by INT DEFAULT NULL,
   status ENUM('active','returned','overdue') NOT NULL DEFAULT 'active',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_borrowings_request_id (request_id),
+  UNIQUE KEY uq_borrowings_request_item_id (request_item_id),
   FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE,
+  FOREIGN KEY (request_item_id) REFERENCES request_items(id) ON DELETE CASCADE,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (equipment_id) REFERENCES equipment(id) ON DELETE CASCADE,
   FOREIGN KEY (released_by) REFERENCES users(id) ON DELETE SET NULL,

@@ -3,7 +3,7 @@
 <div class="breadcrumb"><a href="/dashboard">Home</a> <i data-lucide="chevron-right" style="width:13px;height:13px"></i> <span>Request Equipment</span></div>
 <div class="page-header">
   <h1>Request Equipment</h1>
-  <p>Complete the steps below to submit a borrowing request.</p>
+  <p>Submit all the equipment in your borrow list together in one request.</p>
 </div>
 
 <div class="card" style="max-width:840px;margin:0 auto;">
@@ -21,23 +21,29 @@
 
     <!-- STEP 1: Select equipment -->
     <div class="form-step active" data-step="1">
-      <div class="form-group">
-        <label>Select Equipment <span style="color:var(--danger)">*</span></label>
-        <select name="equipment_id" id="equipmentSelect" required onchange="onEquipmentChange()">
-          <option value="">Choose equipment...</option>
-          <% equipmentList.forEach(function(e) { %>
-            <option value="<%= e.id %>" data-max="<%= e.quantity_available %>" data-location="<%= e.location %>" data-category="<%= e.category_name %>"
-              <%= preselected && preselected === e.id ? 'selected' : '' %> <%= e.quantity_available <= 0 ? 'disabled' : '' %>>
-              <%= e.name %> (<%= e.equipment_code %>) — <%= e.quantity_available %> available
-            </option>
-          <% }); %>
-        </select>
-        <div class="form-hint">Only equipment with available units can be selected.</div>
-      </div>
-      <div id="equipInfoBox" class="card" style="display:none;background:var(--teal-light);border:none;">
-        <div class="text-sm"><strong id="eqName"></strong></div>
-        <div class="text-xs text-muted"><span id="eqLocation"></span> · <span id="eqCategory"></span></div>
-      </div>
+      <h3 class="mb-12" style="font-size:15px">Equipment in your borrow list</h3>
+      <p class="form-hint mb-16">Choose a quantity for each item. Availability is checked again for your selected dates.</p>
+      <% requestItems.forEach(function(item) { %>
+        <div class="card request-item-row mb-12" data-name="<%= item.name %>" data-code="<%= item.equipment_code %>" style="box-shadow:none;">
+          <div class="flex justify-between items-center" style="flex-wrap:wrap;gap:12px;">
+            <div>
+              <div class="font-semibold"><%= item.name %></div>
+              <div class="text-xs text-muted"><%= item.equipment_code %> · <%= item.location || 'Location not set' %></div>
+            </div>
+            <div style="width:160px;max-width:100%;">
+              <label for="quantity-<%= item.id %>">Quantity</label>
+              <input id="quantity-<%= item.id %>" type="number" name="quantity[]" value="1" min="1" max="<%= item.quantity_available %>" required <%= item.status !== 'active' || item.maintenance_status !== 'Operational' || item.quantity_available < 1 ? 'disabled' : '' %>>
+            </div>
+          </div>
+          <input type="hidden" name="equipment_id[]" value="<%= item.id %>">
+          <% if (item.status !== 'active' || item.maintenance_status !== 'Operational' || item.quantity_available < 1) { %>
+            <div class="form-hint" style="color:var(--danger)">Currently unavailable. Remove it from your <a href="/borrow-list">borrow list</a> to continue.</div>
+          <% } else { %>
+            <div class="form-hint"><%= item.quantity_available %> unit(s) currently available.</div>
+          <% } %>
+        </div>
+      <% }); %>
+      <a href="/borrow-list" class="btn btn-outline btn-sm"><i data-lucide="pencil"></i> Edit Borrow List</a>
     </div>
 
     <!-- STEP 2: Borrowing info -->
@@ -64,11 +70,6 @@
           <input type="time" name="expected_return_time">
         </div>
       </div>
-      <div class="form-group">
-        <label>Quantity <span style="color:var(--danger)">*</span></label>
-        <input type="number" name="quantity" id="quantityInput" value="1" min="1" required>
-        <div class="form-hint" id="qtyHint"></div>
-      </div>
     </div>
 
     <!-- STEP 3: Additional info -->
@@ -93,8 +94,7 @@
       <div class="card mb-16" style="border-color:var(--border)">
         <h3 class="mb-12" style="font-size:15px">Review Your Request</h3>
         <div class="grid grid-2 text-sm" id="reviewBox">
-          <div class="mb-12"><span class="text-muted">Equipment</span><br><strong id="rv-equipment">—</strong></div>
-          <div class="mb-12"><span class="text-muted">Quantity</span><br><strong id="rv-quantity">—</strong></div>
+          <div class="mb-12" style="grid-column:1/-1"><span class="text-muted">Equipment</span><div id="rv-items" class="mt-8"></div></div>
           <div class="mb-12"><span class="text-muted">Date Needed</span><br><strong id="rv-date-needed">—</strong></div>
           <div class="mb-12"><span class="text-muted">Expected Return</span><br><strong id="rv-return-date">—</strong></div>
           <div class="mb-12" style="grid-column:1/-1"><span class="text-muted">Purpose</span><br><strong id="rv-purpose">—</strong></div>
@@ -128,22 +128,12 @@
   let currentStep = 1;
   const totalSteps = 4;
 
-  function onEquipmentChange() {
-    const sel = document.getElementById('equipmentSelect');
-    const opt = sel.options[sel.selectedIndex];
-    const box = document.getElementById('equipInfoBox');
-    if (!opt.value) { box.style.display = 'none'; return; }
-    document.getElementById('eqName').textContent = opt.text;
-    document.getElementById('eqLocation').textContent = opt.getAttribute('data-location') || '';
-    document.getElementById('eqCategory').textContent = opt.getAttribute('data-category') || '';
-    box.style.display = 'block';
-    const max = parseInt(opt.getAttribute('data-max')) || 1;
-    document.getElementById('quantityInput').max = max;
-    document.getElementById('qtyHint').textContent = `Up to ${max} unit(s) available.`;
-  }
-
   function validateStep(step) {
     const stepEl = document.querySelector(`.form-step[data-step="${step}"]`);
+    if (step === 1 && document.querySelector('.request-item-row input[name="quantity[]"]:disabled')) {
+      alert('Remove unavailable equipment from your borrow list before continuing.');
+      return false;
+    }
     const inputs = stepEl.querySelectorAll('[required]');
     for (const input of inputs) {
       if (!input.reportValidity()) return false;
@@ -181,9 +171,15 @@
   }
 
   function fillReview() {
-    const sel = document.getElementById('equipmentSelect');
-    document.getElementById('rv-equipment').textContent = sel.options[sel.selectedIndex]?.text || '—';
-    document.getElementById('rv-quantity').textContent = document.querySelector('[name="quantity"]').value;
+    const reviewItems = document.getElementById('rv-items');
+    reviewItems.replaceChildren();
+    document.querySelectorAll('.request-item-row').forEach((item) => {
+      const quantity = item.querySelector('[name="quantity[]"]').value;
+      const line = document.createElement('div');
+      line.className = 'mb-8';
+      line.textContent = `${item.dataset.name} (${item.dataset.code}) — ${quantity} unit(s)`;
+      reviewItems.appendChild(line);
+    });
     document.getElementById('rv-date-needed').textContent = document.querySelector('[name="date_needed"]').value;
     document.getElementById('rv-return-date').textContent = document.querySelector('[name="expected_return_date"]').value;
     document.getElementById('rv-purpose').textContent = document.querySelector('[name="purpose"]').value;
@@ -191,7 +187,6 @@
     document.getElementById('rv-department').textContent = document.querySelector('[name="department_program"]').value || '—';
   }
 
-  document.addEventListener('DOMContentLoaded', onEquipmentChange);
 </script>
 
 <%- include('../partials/app-close') %>

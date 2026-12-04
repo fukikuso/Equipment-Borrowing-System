@@ -34,7 +34,7 @@
           <% } %>
           <div>
             <span class="badge <%= h.badgeClass(effectiveStatus) %> mb-8"><%= h.statusLabel(effectiveStatus) %></span>
-            <div class="font-bold" style="font-family:'Sora',sans-serif"><%= r.equipment_name %> (<%= r.equipment_code %>)</div>
+            <div class="font-bold" style="font-family:'Sora',sans-serif"><%= r.equipment_name %></div>
             <div class="text-xs text-muted mt-8">
               <% if (r.status === 'borrowed' || effectiveStatus === 'overdue') { %>
                 <i data-lucide="calendar" style="width:12px;height:12px"></i> Borrowed <%= h.formatDate(r.borrow_date) %> &nbsp; <i data-lucide="clock" style="width:12px;height:12px"></i> Due <%= h.formatDate(r.due_date) %>
@@ -81,7 +81,7 @@
       <% if (currentUser.role === 'staff') { %>
         <a href="/qr-scanner" class="flex items-center gap-10 mb-12"><div class="stat-icon teal" style="width:34px;height:34px;border-radius:9px;"><i data-lucide="qr-code" style="width:16px;height:16px"></i></div><div class="text-sm font-semibold">Pickup & Return Scanner</div></a>
       <% } else if (currentUser.role !== 'admin') { %>
-        <a href="/request-equipment" class="flex items-center gap-10 mb-12"><div class="stat-icon teal" style="width:34px;height:34px;border-radius:9px;"><i data-lucide="file-plus-2" style="width:16px;height:16px"></i></div><div class="text-sm font-semibold">Request Equipment</div></a>
+        <a href="/borrow-list" class="flex items-center gap-10 mb-12"><div class="stat-icon teal" style="width:34px;height:34px;border-radius:9px;"><i data-lucide="shopping-basket" style="width:16px;height:16px"></i></div><div class="text-sm font-semibold">Borrow List</div></a>
       <% } %>
     </div>
 

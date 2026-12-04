@@ -38,6 +38,7 @@ async function main() {
     TRUNCATE TABLE notifications;
     TRUNCATE TABLE maintenance_logs;
     TRUNCATE TABLE borrowings;
+    TRUNCATE TABLE request_items;
     TRUNCATE TABLE requests;
     TRUNCATE TABLE equipment;
     TRUNCATE TABLE categories;
@@ -226,16 +227,24 @@ async function main() {
         createdAt
       ]
     );
-    return { id: r.insertId, code };
+    const [item] = await conn.query(
+      'INSERT INTO request_items (request_id, equipment_id, quantity) VALUES (?, ?, ?)',
+      [r.insertId, eq.id, quantity]
+    );
+    return { id: r.insertId, code, itemId: item.insertId };
   }
 
   async function insertBorrowing({ requestId, userKey, eq, borrowDate, dueDate, returnDate = null, conditionAfter = null, remarks = null, status = 'active' }) {
     const token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.toUpperCase();
+    const [[item]] = await conn.query(
+      'SELECT id FROM request_items WHERE request_id = ? AND equipment_id = ?',
+      [requestId, eq.id]
+    );
     await conn.query(
-      `INSERT INTO borrowings (request_id, user_id, equipment_id, qr_token, borrow_date, due_date, return_date,
+      `INSERT INTO borrowings (request_id, request_item_id, user_id, equipment_id, qr_token, borrow_date, due_date, return_date,
         condition_before, condition_after, remarks, released_by, received_by, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Good', ?, ?, ?, ?, ?)`,
-      [requestId, userIds[userKey], eq.id, token, borrowDate, dueDate, returnDate, conditionAfter, remarks,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Good', ?, ?, ?, ?, ?)`,
+      [requestId, item.id, userIds[userKey], eq.id, token, borrowDate, dueDate, returnDate, conditionAfter, remarks,
         userIds['ADM-001'], returnDate ? userIds['STF-001'] : null, status]
     );
   }

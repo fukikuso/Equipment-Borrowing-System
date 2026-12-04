@@ -35,6 +35,23 @@ function getEquipmentImage(equipment) {
     : null;
 }
 
+function getBorrowListIds(session) {
+  const ids = Array.isArray(session.borrowList) ? session.borrowList : [];
+  return [...new Set(ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+}
+
+async function loadBorrowListItems(ids) {
+  if (ids.length === 0) return [];
+  const [rows] = await db.query(
+    `SELECT e.*, c.name AS category_name
+     FROM equipment e LEFT JOIN categories c ON c.id = e.category_id
+     WHERE e.id IN (${ids.map(() => '?').join(',')})`,
+    ids
+  );
+  const itemsById = new Map(rows.map((item) => [item.id, item]));
+  return ids.map((id) => itemsById.get(id)).filter(Boolean);
+}
+
 // ---------------------------------------------------------------------------
 // DASHBOARD
 // ---------------------------------------------------------------------------
@@ -73,8 +90,11 @@ exports.dashboard = async (req, res) => {
   );
 
   const [recentRequests] = await db.query(
-    `SELECT r.id, r.request_code, r.status, r.created_at, r.date_needed, e.name AS equipment_name
-     FROM requests r JOIN equipment e ON e.id = r.equipment_id
+    `SELECT r.id, r.request_code, r.status, r.created_at, r.date_needed,
+            (SELECT GROUP_CONCAT(CONCAT(e.name, ' x ', ri.quantity) ORDER BY ri.id SEPARATOR ', ')
+             FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment_name
+     FROM requests r
      WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 5`,
     [userId]
   );
@@ -262,46 +282,131 @@ exports.equipmentDetails = async (req, res) => {
 };
 
 // ---------------------------------------------------------------------------
+// BORROW LIST
+// ---------------------------------------------------------------------------
+exports.borrowList = async (req, res) => {
+  const items = await loadBorrowListItems(getBorrowListIds(req.session));
+  items.forEach((item) => {
+    item.catalogImage = getEquipmentImage(item);
+  });
+  res.render('student/borrow-list', {
+    title: 'Borrow List',
+    active: 'borrow-list',
+    items
+  });
+};
+
+exports.addBorrowListItem = async (req, res) => {
+  const equipmentId = Number(req.body.equipment_id);
+  if (!Number.isSafeInteger(equipmentId) || equipmentId < 1) {
+    req.flash('error', 'Choose valid equipment to add.');
+    return res.redirect('/equipment');
+  }
+
+  const [[equipment]] = await db.query(
+    `SELECT id, quantity_available FROM equipment
+     WHERE id = ? AND status = 'active' AND maintenance_status = 'Operational'`,
+    [equipmentId]
+  );
+  if (!equipment || equipment.quantity_available < 1) {
+    req.flash('error', 'This equipment is not currently available to borrow.');
+    return res.redirect('/equipment');
+  }
+
+  const ids = getBorrowListIds(req.session);
+  if (!ids.includes(equipmentId)) {
+    req.session.borrowList = [...ids, equipmentId];
+    req.flash('success', 'Equipment added to your borrow list.');
+  } else {
+    req.flash('success', 'This equipment is already in your borrow list.');
+  }
+  res.redirect('/borrow-list');
+};
+
+exports.removeBorrowListItem = (req, res) => {
+  const equipmentId = Number(req.params.equipmentId);
+  req.session.borrowList = getBorrowListIds(req.session).filter((id) => id !== equipmentId);
+  req.flash('success', 'Equipment removed from your borrow list.');
+  res.redirect('/borrow-list');
+};
+
+exports.clearBorrowList = (req, res) => {
+  req.session.borrowList = [];
+  req.flash('success', 'Your borrow list has been cleared.');
+  res.redirect('/borrow-list');
+};
+
+// ---------------------------------------------------------------------------
 // REQUEST EQUIPMENT (multi-step form rendered client-side, single POST)
 // ---------------------------------------------------------------------------
 exports.newRequestForm = async (req, res) => {
-  const [equipmentList] = await db.query(
-    `SELECT e.*, c.name AS category_name FROM equipment e
-     LEFT JOIN categories c ON c.id = e.category_id
-     WHERE e.status = 'active' ORDER BY e.name ASC`
-  );
-  const preselected = req.query.equipment ? parseInt(req.query.equipment) : null;
+  const requestedEquipmentId = Number(req.query.equipment);
+  if (Number.isSafeInteger(requestedEquipmentId) && requestedEquipmentId > 0) {
+    const [[equipment]] = await db.query(
+      `SELECT id, quantity_available FROM equipment
+       WHERE id = ? AND status = 'active' AND maintenance_status = 'Operational'`,
+      [requestedEquipmentId]
+    );
+    if (equipment && equipment.quantity_available > 0) {
+      const ids = getBorrowListIds(req.session);
+      if (!ids.includes(requestedEquipmentId)) req.session.borrowList = [...ids, requestedEquipmentId];
+    }
+  }
+
+  const requestItems = await loadBorrowListItems(getBorrowListIds(req.session));
+  if (requestItems.length === 0) {
+    req.flash('error', 'Add equipment to your borrow list before submitting a request.');
+    return res.redirect('/borrow-list');
+  }
 
   res.render('student/request-equipment', {
     title: 'Request Equipment',
     active: 'request',
-    equipmentList,
-    preselected
+    requestItems
   });
 };
 
 exports.createRequest = async (req, res) => {
   const userId = req.session.user.id;
   const {
-    equipment_id, quantity, purpose, date_needed, time_needed,
+    purpose, date_needed, time_needed,
     expected_return_date, expected_return_time, activity_event, department_program
   } = req.body;
 
   try {
-    if (!equipment_id || !date_needed || !expected_return_date || !purpose) {
+    const ids = getBorrowListIds(req.session);
+    const submittedIds = Array.isArray(req.body.equipment_id) ? req.body.equipment_id : [req.body.equipment_id];
+    const submittedQuantities = Array.isArray(req.body.quantity) ? req.body.quantity : [req.body.quantity];
+    if (ids.length === 0 || submittedIds.length !== ids.length || submittedQuantities.length !== ids.length
+      || !date_needed || !expected_return_date || !purpose) {
       req.flash('error', 'Please complete all required fields.');
       return res.redirect('/request-equipment');
     }
-    if (dayjs(expected_return_date).isBefore(dayjs(date_needed))) {
+    if (!dayjs(date_needed).isValid() || !dayjs(expected_return_date).isValid()) {
+      req.flash('error', 'Enter valid borrowing and return dates.');
+      return res.redirect('/request-equipment');
+    }
+    if (dayjs(expected_return_date).isBefore(dayjs(date_needed), 'day')) {
       req.flash('error', 'Return date cannot be before the date needed.');
       return res.redirect('/request-equipment');
     }
 
-    const qty = parseInt(quantity) || 1;
-    const availability = await checkAvailability(equipment_id, qty, date_needed, expected_return_date);
-    if (!availability.ok) {
-      req.flash('error', availability.reason);
-      return res.redirect(`/request-equipment?equipment=${equipment_id}`);
+    const items = [];
+    for (let index = 0; index < ids.length; index += 1) {
+      const equipmentId = Number(submittedIds[index]);
+      const quantity = Number(submittedQuantities[index]);
+      if (equipmentId !== ids[index] || !Number.isSafeInteger(quantity) || quantity < 1) {
+        req.flash('error', 'Check the equipment and quantity in your borrow list.');
+        return res.redirect('/request-equipment');
+      }
+
+      const availability = await checkAvailability(equipmentId, quantity, date_needed, expected_return_date);
+      if (!availability.ok) {
+        const [[equipment]] = await db.query('SELECT name FROM equipment WHERE id = ?', [equipmentId]);
+        req.flash('error', `${equipment ? `${equipment.name}: ` : ''}${availability.reason}`);
+        return res.redirect('/request-equipment');
+      }
+      items.push({ equipment_id: equipmentId, quantity, equipment_name: availability.equipment.name });
     }
 
     const [[{ maxNum }]] = await db.query(
@@ -309,31 +414,51 @@ exports.createRequest = async (req, res) => {
     );
     const requestCode = nextRequestCode(parseInt(maxNum, 10) || 0);
     const supportingDocument = req.file ? `/uploads/documents/${req.file.filename}` : null;
+    const connection = await db.getConnection();
+    let requestId;
+    try {
+      await connection.beginTransaction();
+      const [result] = await connection.query(
+        `INSERT INTO requests
+         (request_code, user_id, equipment_id, quantity, purpose, activity_event, department_program,
+          date_needed, time_needed, expected_return_date, expected_return_time, supporting_document, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted')`,
+        [requestCode, userId, items[0].equipment_id, items[0].quantity, purpose, activity_event || null,
+          department_program || null, date_needed, time_needed || null,
+          expected_return_date, expected_return_time || null, supportingDocument]
+      );
+      requestId = result.insertId;
+      for (const item of items) {
+        await connection.query(
+          'INSERT INTO request_items (request_id, equipment_id, quantity) VALUES (?, ?, ?)',
+          [requestId, item.equipment_id, item.quantity]
+        );
+      }
+      await connection.commit();
+    } catch (err) {
+      await connection.rollback();
+      throw err;
+    } finally {
+      connection.release();
+    }
 
-    const [result] = await db.query(
-      `INSERT INTO requests
-       (request_code, user_id, equipment_id, quantity, purpose, activity_event, department_program,
-        date_needed, time_needed, expected_return_date, expected_return_time, supporting_document, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted')`,
-      [requestCode, userId, equipment_id, qty, purpose, activity_event || null,
-        department_program || null, date_needed, time_needed || null,
-        expected_return_date, expected_return_time || null, supportingDocument]
-    );
-
-    const [[equipment]] = await db.query('SELECT name FROM equipment WHERE id = ?', [equipment_id]);
+    req.session.borrowList = [];
     const [admins] = await db.query("SELECT id FROM users WHERE role = 'admin' AND account_status = 'active'");
+    const equipmentNames = items.map((item) => item.equipment_name).join(', ');
+    const notificationEquipmentNames = items.slice(0, 2).map((item) => item.equipment_name).join(', ')
+      + (items.length > 2 ? ` and ${items.length - 2} more` : '');
     await Promise.all(admins.map((admin) => notify(
       admin.id,
       'info',
       'New equipment request',
-      `${req.session.user.full_name} requested ${equipment.name} (${requestCode}).`,
-      result.insertId
+      `${req.session.user.full_name.slice(0, 60)} requested ${notificationEquipmentNames.slice(0, 100)} (${requestCode}).`,
+      requestId
     )));
 
-    await logAudit(userId, `Submitted request ${requestCode}`, 'Requests', `Equipment ID ${equipment_id}`, req);
+    await logAudit(userId, `Submitted request ${requestCode}`, 'Requests', `Equipment: ${equipmentNames}`, req);
 
     req.flash('success', `Request Submitted Successfully — your Request ID is ${requestCode}.`);
-    res.redirect(`/requests/${result.insertId}`);
+    res.redirect(`/requests/${requestId}`);
   } catch (err) {
     console.error(err);
     req.flash('error', 'Something went wrong while submitting your request. Please try again.');
@@ -360,13 +485,24 @@ exports.requestStatus = async (req, res) => {
     return res.redirect('/my-borrowings');
   }
 
-  const [[borrowing]] = await db.query('SELECT * FROM borrowings WHERE request_id = ?', [request.id]);
+  const [borrowings] = await db.query(
+    'SELECT * FROM borrowings WHERE request_id = ? ORDER BY id',
+    [request.id]
+  );
+  const [requestItems] = await db.query(
+    `SELECT ri.*, e.name AS equipment_name, e.equipment_code, e.location
+     FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+     WHERE ri.request_id = ? ORDER BY ri.id`,
+    [request.id]
+  );
 
   res.render('student/request-status', {
     title: `Request ${request.request_code}`,
     active: 'request',
     request,
-    borrowing: borrowing || null
+    borrowing: borrowings[0] || null,
+    borrowings,
+    requestItems
   });
 };
 
@@ -386,30 +522,29 @@ exports.myBorrowings = async (req, res) => {
     overdue: ['overdue']
   };
 
-  let rows;
-  if (tab === 'overdue') {
-    [rows] = await db.query(
-      `SELECT r.*, e.name AS equipment_name, e.equipment_code, e.image, c.name AS category_name,
-              b.id AS borrowing_id, b.due_date, b.status AS borrow_status
-       FROM requests r JOIN equipment e ON e.id = r.equipment_id
-       LEFT JOIN categories c ON c.id = e.category_id
-       JOIN borrowings b ON b.request_id = r.id
-       WHERE r.user_id = ? AND b.status = 'overdue' ORDER BY b.due_date ASC`,
-      [userId]
-    );
-  } else {
-    const statuses = statusMap[tab] || statusMap.active;
-    [rows] = await db.query(
-      `SELECT r.*, e.name AS equipment_name, e.equipment_code, e.image, c.name AS category_name,
-              b.id AS borrowing_id, b.due_date, b.return_date, b.status AS borrow_status
-       FROM requests r JOIN equipment e ON e.id = r.equipment_id
-       LEFT JOIN categories c ON c.id = e.category_id
-       LEFT JOIN borrowings b ON b.request_id = r.id
-       WHERE r.user_id = ? AND r.status IN (${statuses.map(() => '?').join(',')})
-       ORDER BY r.created_at DESC`,
-      [userId, ...statuses]
-    );
-  }
+  const statuses = statusMap[tab] || statusMap.active;
+  const statusFilter = tab === 'overdue'
+    ? `AND EXISTS (SELECT 1 FROM borrowings overdue_borrowing
+                   WHERE overdue_borrowing.request_id = r.id AND overdue_borrowing.status = 'overdue')`
+    : `AND r.status IN (${statuses.map(() => '?').join(',')})`;
+  const queryParams = tab === 'overdue' ? [userId] : [userId, ...statuses];
+  const [rows] = await db.query(
+    `SELECT r.*, e.equipment_code, e.image, c.name AS category_name,
+            (SELECT GROUP_CONCAT(CONCAT(item_equipment.name, ' x ', ri.quantity) ORDER BY ri.id SEPARATOR ', ')
+             FROM request_items ri JOIN equipment item_equipment ON item_equipment.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment_name,
+            (SELECT MIN(b.due_date) FROM borrowings b
+             WHERE b.request_id = r.id AND b.status IN ('active','overdue')) AS due_date,
+            (SELECT MAX(b.return_date) FROM borrowings b WHERE b.request_id = r.id) AS return_date,
+            (SELECT b.status FROM borrowings b
+             WHERE b.request_id = r.id AND b.status IN ('active','overdue')
+             ORDER BY b.status = 'overdue' DESC, b.due_date ASC LIMIT 1) AS borrow_status
+     FROM requests r JOIN equipment e ON e.id = r.equipment_id
+     LEFT JOIN categories c ON c.id = e.category_id
+     WHERE r.user_id = ? ${statusFilter}
+     ORDER BY r.created_at DESC`,
+    queryParams
+  );
   rows.forEach((row) => {
     row.catalogImage = getEquipmentImage(row);
   });
@@ -420,7 +555,9 @@ exports.myBorrowings = async (req, res) => {
        (SELECT COUNT(*) FROM requests WHERE user_id = ? AND status IN ('submitted','under_review')) AS pending,
        (SELECT COUNT(*) FROM requests WHERE user_id = ? AND status = 'ready_for_pickup') AS approved,
        (SELECT COUNT(*) FROM requests WHERE user_id = ? AND status IN ('returned','completed')) AS returned,
-       (SELECT COUNT(*) FROM borrowings WHERE user_id = ? AND status = 'overdue') AS overdue`,
+       (SELECT COUNT(*) FROM requests r WHERE r.user_id = ? AND EXISTS (
+          SELECT 1 FROM borrowings b WHERE b.request_id = r.id AND b.status = 'overdue'
+        )) AS overdue`,
     [userId, userId, userId, userId, userId]
   );
 
@@ -464,7 +601,16 @@ exports.borrowingQr = async (req, res) => {
     return res.redirect('/my-borrowings');
   }
 
-  const [[borrowing]] = await db.query('SELECT * FROM borrowings WHERE request_id = ?', [request.id]);
+  const [borrowings] = await db.query(
+    'SELECT * FROM borrowings WHERE request_id = ? ORDER BY id',
+    [request.id]
+  );
+  const [requestItems] = await db.query(
+    `SELECT ri.*, e.name AS equipment_name, e.equipment_code, e.location
+     FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+     WHERE ri.request_id = ? ORDER BY ri.id`,
+    [request.id]
+  );
 
   const qrPayload = JSON.stringify({ type: 'request', code: request.request_code });
   const QRCode = require('qrcode');
@@ -474,7 +620,9 @@ exports.borrowingQr = async (req, res) => {
     title: 'QR Code',
     active: 'borrowings',
     request,
-    borrowing,
+    borrowing: borrowings[0] || null,
+    borrowings,
+    requestItems,
     qrDataUrl
   });
 };
@@ -510,11 +658,12 @@ exports.qrScanLookup = async (req, res) => {
 
     if (payload.type === 'equipment') {
       const [matches] = await db.query(
-        `SELECT r.*, b.id AS borrowing_id, b.status AS borrowing_status, b.due_date,
+        `SELECT r.*, b.id AS borrowing_id, b.status AS borrowing_status, b.due_date, ri.quantity AS item_quantity,
                 e.name AS equipment_name, e.equipment_code, e.image, e.location,
                 u.full_name AS borrower_name, u.role AS borrower_role, u.program, u.id_number, u.email, u.photo
          FROM borrowings b
          JOIN requests r ON r.id = b.request_id
+         JOIN request_items ri ON ri.id = b.request_item_id
          JOIN equipment e ON e.id = b.equipment_id
          JOIN users u ON u.id = b.user_id
          WHERE e.equipment_code = ? AND b.status IN ('active', 'overdue')
@@ -534,6 +683,7 @@ exports.qrScanLookup = async (req, res) => {
         ok: true,
         action: matches.length === 1 ? 'return' : 'select_return',
         request: matches[0],
+        borrowing: matches.length === 1 ? matches[0] : null,
         matches
       });
     }
@@ -555,13 +705,39 @@ exports.qrScanLookup = async (req, res) => {
       return res.status(409).json({ ok: false, message: 'Staff can only process approved pickups or active equipment returns.' });
     }
 
-    const [[borrowing]] = await db.query('SELECT * FROM borrowings WHERE request_id = ?', [request.id]);
+    const [items] = await db.query(
+      `SELECT ri.id, ri.quantity, e.name AS equipment_name, e.equipment_code
+       FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+       WHERE ri.request_id = ? ORDER BY ri.id`,
+      [request.id]
+    );
+    const [activeBorrowings] = await db.query(
+      `SELECT r.*, b.id AS borrowing_id, b.status AS borrowing_status, b.due_date,
+              ri.quantity AS item_quantity, e.name AS equipment_name, e.equipment_code, e.image, e.location,
+              u.full_name AS borrower_name, u.role AS borrower_role, u.program, u.id_number, u.email, u.photo
+       FROM borrowings b
+       JOIN requests r ON r.id = b.request_id
+       JOIN request_items ri ON ri.id = b.request_item_id
+       JOIN equipment e ON e.id = b.equipment_id
+       JOIN users u ON u.id = b.user_id
+       WHERE r.id = ? AND b.status IN ('active', 'overdue')
+       ORDER BY ri.id`,
+      [request.id]
+    );
 
     let action = null;
     if (request.status === 'ready_for_pickup') action = 'release';
-    else if (['borrowed', 'overdue'].includes(request.status) || (borrowing && ['active', 'overdue'].includes(borrowing.status))) action = 'return';
+    else if (activeBorrowings.length === 1) action = 'return';
+    else if (activeBorrowings.length > 1) action = 'select_return';
 
-    res.json({ ok: true, request, borrowing, action });
+    res.json({
+      ok: true,
+      request,
+      items,
+      borrowing: activeBorrowings.length === 1 ? activeBorrowings[0] : null,
+      matches: activeBorrowings,
+      action
+    });
   } catch (err) {
     console.error(err);
     res.json({ ok: false, message: 'Could not process that code.' });
@@ -569,7 +745,7 @@ exports.qrScanLookup = async (req, res) => {
 };
 
 exports.qrScanConfirm = async (req, res) => {
-  const { requestId, action, condition, remarks } = req.body;
+  const { requestId, borrowingId, action, condition, remarks } = req.body;
   const { releaseBorrowing, returnBorrowing } = require('../utils/transactions');
 
   try {
@@ -585,9 +761,19 @@ exports.qrScanConfirm = async (req, res) => {
       if (!['admin', 'staff'].includes(req.session.user.role)) {
         return res.status(403).json({ ok: false, message: 'Only staff or administrators can process equipment returns.' });
       }
-      const [[borrowing]] = await db.query('SELECT id FROM borrowings WHERE request_id = ?', [requestId]);
-      if (!borrowing) return res.json({ ok: false, message: 'No active borrowing found for this request.' });
-      const result = await returnBorrowing(borrowing.id, req.session.user.id, condition || 'Good', remarks, req);
+      let selectedBorrowingId = Number(borrowingId);
+      if (!Number.isSafeInteger(selectedBorrowingId) || selectedBorrowingId < 1) {
+        const [activeBorrowings] = await db.query(
+          "SELECT id FROM borrowings WHERE request_id = ? AND status IN ('active','overdue') ORDER BY id",
+          [requestId]
+        );
+        if (activeBorrowings.length === 0) return res.json({ ok: false, message: 'No active borrowing found for this request.' });
+        if (activeBorrowings.length > 1) {
+          return res.json({ ok: false, message: 'Scan the equipment QR and select the item being returned.' });
+        }
+        selectedBorrowingId = activeBorrowings[0].id;
+      }
+      const result = await returnBorrowing(selectedBorrowingId, req.session.user.id, condition || 'Good', remarks, req);
       return res.json({ ok: true, message: 'Return successfully recorded.', flaggedForMaintenance: result.needsMaintenance });
     }
 
@@ -649,7 +835,10 @@ exports.borrowingHistory = async (req, res) => {
   const params = [userId];
 
   if (q) {
-    where.push('(e.name LIKE ? OR r.request_code LIKE ?)');
+    where.push(`(r.request_code LIKE ? OR EXISTS (
+      SELECT 1 FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+      WHERE ri.request_id = r.id AND e.name LIKE ?
+    ))`);
     params.push(`%${q}%`, `%${q}%`);
   }
   if (from) { where.push('r.date_needed >= ?'); params.push(from); }
@@ -657,9 +846,14 @@ exports.borrowingHistory = async (req, res) => {
   if (status && status !== 'all') { where.push('r.status = ?'); params.push(status); }
 
   const [rows] = await db.query(
-    `SELECT r.*, e.name AS equipment_name, e.equipment_code, b.borrow_date, b.return_date, b.condition_after
-     FROM requests r JOIN equipment e ON e.id = r.equipment_id
-     LEFT JOIN borrowings b ON b.request_id = r.id
+    `SELECT r.*,
+            (SELECT GROUP_CONCAT(CONCAT(e.name, ' x ', ri.quantity) ORDER BY ri.id SEPARATOR ', ')
+             FROM request_items ri JOIN equipment e ON e.id = ri.equipment_id
+             WHERE ri.request_id = r.id) AS equipment_name,
+            (SELECT MIN(b.borrow_date) FROM borrowings b WHERE b.request_id = r.id) AS borrow_date,
+            (SELECT MAX(b.return_date) FROM borrowings b WHERE b.request_id = r.id) AS return_date,
+            (SELECT MAX(b.condition_after) FROM borrowings b WHERE b.request_id = r.id) AS condition_after
+     FROM requests r
      WHERE ${where.join(' AND ')} ORDER BY r.created_at DESC LIMIT 200`,
     params
   );

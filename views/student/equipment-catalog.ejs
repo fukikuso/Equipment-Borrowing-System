@@ -9,7 +9,7 @@
   <% if (currentUser.role === 'staff') { %>
     <a href="/qr-scanner" class="btn btn-primary"><i data-lucide="qr-code"></i> Pickup & Return Scanner</a>
   <% } else if (currentUser.role !== 'admin') { %>
-    <a href="/request-equipment" class="btn btn-primary"><i data-lucide="plus"></i> Request Equipment</a>
+    <a href="/borrow-list" class="btn btn-primary"><i data-lucide="shopping-basket"></i> Borrow List</a>
   <% } %>
 </div>
 
@@ -54,7 +54,10 @@
             <% if (currentUser.role === 'staff') { %>
               <a href="/qr-scanner" class="btn btn-outline">Scan QR</a>
             <% } else if (currentUser.role !== 'admin' && e.quantity_available > 0 && e.maintenance_status === 'Operational') { %>
-              <a href="/request-equipment?equipment=<%= e.id %>" class="btn btn-primary">Request</a>
+              <form action="/borrow-list/items" method="POST">
+                <input type="hidden" name="equipment_id" value="<%= e.id %>">
+                <button type="submit" class="btn btn-primary"><i data-lucide="plus"></i> Add to Borrow List</button>
+              </form>
             <% } else if (currentUser.role !== 'admin') { %>
               <button class="btn btn-primary" disabled>Request</button>
             <% } %>

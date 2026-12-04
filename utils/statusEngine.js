@@ -74,14 +74,16 @@ async function checkAvailability(equipmentId, quantity, dateNeeded, expectedRetu
     return { ok: false, reason: 'This equipment is currently under maintenance.' };
   }
 
-  let sql = `SELECT COALESCE(SUM(quantity), 0) AS committed FROM requests
-     WHERE equipment_id = ?
-       AND status IN ('submitted','under_review','approved','ready_for_pickup','borrowed')
-       AND date_needed <= ? AND expected_return_date >= ?`;
+  let sql = `SELECT COALESCE(SUM(ri.quantity), 0) AS committed
+     FROM request_items ri
+     JOIN requests r ON r.id = ri.request_id
+     WHERE ri.equipment_id = ?
+       AND r.status IN ('submitted','under_review','approved','ready_for_pickup','borrowed')
+       AND r.date_needed <= ? AND r.expected_return_date >= ?`;
   const params = [equipmentId, expectedReturnDate, dateNeeded];
 
   if (excludeRequestId) {
-    sql += ' AND id != ?';
+    sql += ' AND r.id != ?';
     params.push(excludeRequestId);
   }
 

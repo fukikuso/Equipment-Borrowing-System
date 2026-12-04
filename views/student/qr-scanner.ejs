@@ -183,29 +183,43 @@
     if (data.action === 'select_return') {
       box.innerHTML = `
         <div class="card">
-          <h3 class="mb-12">Select the borrower</h3>
-          <p class="text-sm text-muted mb-16">More than one active borrowing matches this equipment QR. Choose the borrower returning this unit.</p>
+          <h3 class="mb-12">Select the item being returned</h3>
+          <p class="text-sm text-muted mb-16">Choose the matching request item to record its return.</p>
           <div class="table-wrap"><table class="scanner-match-table">
-            <thead><tr><th>Borrower</th><th>Request</th><th>Status</th><th>Due</th><th></th></tr></thead>
+            <thead><tr><th>Borrower</th><th>Request</th><th>Equipment</th><th>Status</th><th>Due</th><th></th></tr></thead>
             <tbody>${data.matches.map((match) => `
               <tr>
                 <td data-label="Borrower">${escapeHtml(match.borrower_name)} (${escapeHtml(match.id_number)})</td>
                 <td data-label="Request">${escapeHtml(match.request_code)}</td>
+                <td data-label="Equipment">${escapeHtml(match.equipment_name)} (${escapeHtml(match.equipment_code)})</td>
                 <td data-label="Status">${escapeHtml(match.borrowing_status)}</td>
                 <td data-label="Due">${new Date(match.due_date).toLocaleDateString()}</td>
-                <td data-label="Action"><button class="btn btn-primary btn-sm" data-return-request="${escapeHtml(match.request_code)}">Select</button></td>
+                <td data-label="Action"><button class="btn btn-primary btn-sm" data-return-borrowing="${escapeHtml(match.borrowing_id)}">Select</button></td>
               </tr>`).join('')}
             </tbody>
           </table></div>
         </div>`;
-      box.querySelectorAll('[data-return-request]').forEach((button) => {
-        button.addEventListener('click', () => lookupCode(button.dataset.returnRequest));
+      box.querySelectorAll('[data-return-borrowing]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const match = data.matches.find((item) => String(item.borrowing_id) === button.dataset.returnBorrowing);
+          if (match) renderResult({ ok: true, action: 'return', request: match, borrowing: match });
+        });
       });
       scrollToScannerResult();
       return;
     }
 
     const r = data.request;
+    const borrowing = data.borrowing;
+    const displayedEquipment = borrowing || r;
+    const displayedQuantity = borrowing
+      ? (borrowing.item_quantity ?? borrowing.quantity)
+      : (data.items ? data.items.reduce((total, item) => total + Number(item.quantity), 0) : r.quantity);
+    const equipmentHtml = borrowing
+      ? `${escapeHtml(displayedEquipment.equipment_name)} (${escapeHtml(displayedEquipment.equipment_code)})`
+      : (data.items
+        ? data.items.map((item) => `<div>${escapeHtml(item.equipment_name)} (${escapeHtml(item.equipment_code)}) · ${escapeHtml(item.quantity)} unit(s)</div>`).join('')
+        : `${escapeHtml(displayedEquipment.equipment_name)} (${escapeHtml(displayedEquipment.equipment_code)})`);
     let actionHtml = '';
 
     if (data.action === 'release' && canRelease) {
@@ -223,7 +237,7 @@
           </select>
         </div>
         <div class="form-group"><label>Remarks</label><textarea id="remarksInput" placeholder="Optional remarks..."></textarea></div>
-        <button class="btn btn-primary btn-block" onclick="confirmAction(${r.id}, 'return')"><i data-lucide="check"></i> Confirm Return</button>`;
+        <button class="btn btn-primary btn-block" onclick="confirmAction(${r.id}, 'return', ${borrowing ? borrowing.borrowing_id : 'null'})"><i data-lucide="check"></i> Confirm Return</button>`;
     } else if (data.action === 'release') {
       actionHtml = `<div class="alert" style="background:var(--neutral-bg);margin-top:14px;margin-bottom:0"><i data-lucide="lock"></i><span>Only staff or administrators can release equipment.</span></div>`;
     } else if (data.action === 'return') {
@@ -246,12 +260,12 @@
 
         <div class="divider"></div>
         <div class="scanner-detail-list text-sm">
-          <div class="scanner-detail-row"><span class="text-muted">Equipment</span><strong>${r.equipment_name} (${r.equipment_code})</strong></div>
-          <div class="scanner-detail-row"><span class="text-muted">Request ID</span><strong>${r.request_code}</strong></div>
-          <div class="scanner-detail-row"><span class="text-muted">Status</span><strong>${r.status.replace('_',' ')}</strong></div>
-          <div class="scanner-detail-row"><span class="text-muted">Purpose</span><strong>${r.purpose}</strong></div>
-          <div class="scanner-detail-row"><span class="text-muted">Quantity</span><strong>${r.quantity} unit(s)</strong></div>
-          <div class="scanner-detail-row"><span class="text-muted">Location</span><strong>${r.location}</strong></div>
+          <div class="scanner-detail-row"><span class="text-muted">Equipment</span><strong>${equipmentHtml}</strong></div>
+          <div class="scanner-detail-row"><span class="text-muted">Request ID</span><strong>${escapeHtml(r.request_code)}</strong></div>
+          <div class="scanner-detail-row"><span class="text-muted">Status</span><strong>${escapeHtml(r.status.replace('_',' '))}</strong></div>
+          <div class="scanner-detail-row"><span class="text-muted">Purpose</span><strong>${escapeHtml(r.purpose)}</strong></div>
+          <div class="scanner-detail-row"><span class="text-muted">${data.items && !borrowing ? 'Total units' : 'Quantity'}</span><strong>${escapeHtml(displayedQuantity)} unit(s)</strong></div>
+          <div class="scanner-detail-row"><span class="text-muted">Location</span><strong>${escapeHtml(displayedEquipment.location)}</strong></div>
         </div>
         ${actionHtml}
       </div>`;
@@ -259,9 +273,10 @@
     scrollToScannerResult();
   }
 
-  async function confirmAction(requestId, action) {
+  async function confirmAction(requestId, action, borrowingId) {
     const payload = { requestId, action };
     if (action === 'return') {
+      payload.borrowingId = borrowingId;
       payload.condition = document.getElementById('conditionSelect').value;
       payload.remarks = document.getElementById('remarksInput').value;
     }

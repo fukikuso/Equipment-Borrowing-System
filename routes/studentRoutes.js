@@ -47,6 +47,11 @@ router.get('/dashboard', (req, res, next) => {
 router.get('/equipment', studentController.equipmentCatalog);
 router.get('/equipment/:id', studentController.equipmentDetails);
 
+router.get('/borrow-list', blockRequestingRoles, studentController.borrowList);
+router.post('/borrow-list/items', blockRequestingRoles, studentController.addBorrowListItem);
+router.post('/borrow-list/items/:equipmentId/remove', blockRequestingRoles, studentController.removeBorrowListItem);
+router.post('/borrow-list/clear', blockRequestingRoles, studentController.clearBorrowList);
+
 router.get('/request-equipment', blockRequestingRoles, studentController.newRequestForm);
 router.post('/request-equipment', blockRequestingRoles, documentUpload.single('supporting_document'), studentController.createRequest);
 

@@ -85,7 +85,10 @@
       <% if (currentUser.role === 'staff') { %>
         <a href="/qr-scanner" class="btn btn-primary btn-block"><i data-lucide="qr-code"></i> Scan Pickup / Return QR</a>
       <% } else if (currentUser.role !== 'admin' && equipment.quantity_available > 0 && equipment.maintenance_status === 'Operational') { %>
-        <a href="/request-equipment?equipment=<%= equipment.id %>" class="btn btn-primary btn-block"><i data-lucide="calendar-plus"></i> Request This Equipment</a>
+        <form action="/borrow-list/items" method="POST">
+          <input type="hidden" name="equipment_id" value="<%= equipment.id %>">
+          <button type="submit" class="btn btn-primary btn-block"><i data-lucide="plus"></i> Add to Borrow List</button>
+        </form>
       <% } else if (currentUser.role !== 'admin') { %>
         <button class="btn btn-primary btn-block" disabled><i data-lucide="calendar-plus"></i> Request This Equipment</button>
       <% } %>
